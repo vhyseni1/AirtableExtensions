@@ -51,64 +51,26 @@ import './style.css';
 // Scoping only activates when leaderEmailField OR visibleLeadersField resolves;
 // until then the chart shows the full org (unchanged behavior).
 //
-// Fields shared by both charts. A position keeps its id across the change, so
-// `[E/F] Position ID` is deliberately the same on both sides — that is what the
-// [E/F] prefix means, and it is what lets both trees key position → position.
-const COMMON = {
-    tableName: '0. Employee and Position Master List',
+const FIELDS = {
+    tableName: 'Employees & Positions',
     primaryNameSource: '[E] First Name, Last Name',
+    jobTitleField: 'REF Title [F]',
+    departmentField: '[F] Supervisory Organization 🔗',
     statusField: null,
-    // The join key for BOTH charts. Position, not employee: a manager seat that
-    // is not yet filled still has an id, so an unhired manager does not detach
-    // the whole branch below them.
-    employeeIdField: '[E/F] Position ID',
-    // Identifies the signed-in person inside the extension. This is a text
-    // lookup, so it CANNOT drive an Airtable "is current user" filter — that is
-    // what the collaborator field in `visibleLeadersField` is for. Different
-    // layers: this one personalises the display, that one enforces access.
-    leaderEmailField: '[E] Email',
-    // Deliberately off. The short-code mechanism expects a hierarchical org code
-    // (DSG -> DSGA) for prefix matching; Roche's access model is the
-    // collaborator field instead, which is more precise and takes precedence.
-    shortCodeField: null,
+    parentLinkField: 'Future Manager',
+    employeeIdField: '[E] Employee ID',
+    managerIdField: '[F] Manager ID',
+    // Field powering the "Organization" checkbox filter. Falls back to the
+    // department field if this name doesn't resolve.
+    orgFilterField: 'Future Organization',
+    leaderEmailField: null,
+    shortCodeField: 'Short Code',
+    visibleLeadersField: null,
     adminEmails: [],
+    // Per-employee "decision" shown as a chip on the card. Toggleable on screen
+    // and ALWAYS omitted from exports (PDF/PNG). Set to null to disable entirely.
     employeeDecisionField: '[D] Employee Decision',
 };
-
-// The two charts. Everything that differs between the current and the future
-// organisation lives here; everything else comes from COMMON.
-//
-// NOTE: the two manager-id fields are lookups whose names were read off the
-// Airtable grid and may be truncated there. If a chart comes up with everyone
-// at the top level, check these two names first — a name that does not resolve
-// is not an error, the hierarchy just silently flattens.
-const CHARTS = {
-    current: {
-        ...COMMON,
-        key: 'current',
-        label: 'Current organisation',
-        jobTitleField: '[E-REF] Title',
-        departmentField: '[E] Supervisory Organization',
-        orgFilterField: '[E] Supervisory Organization',
-        parentLinkField: '[E] Manager Name \u{1F50D}',
-        managerIdField: 'Manager Position ID (from [E] LINK TO POSITION DATA INPUT)',
-        visibleLeadersField: 'Leader for Branching Org View (current)',
-    },
-    future: {
-        ...COMMON,
-        key: 'future',
-        label: 'Future organisation',
-        jobTitleField: '[F-REF] Title',
-        departmentField: '[F] Supervisory Organization \u{1F517}',
-        orgFilterField: '[F] Supervisory Organization \u{1F517}',
-        parentLinkField: '[I] Future Manager',
-        managerIdField: 'Position ID (Manager) (from [F] Supervisory Organization \u{1F517})',
-        visibleLeadersField: 'Leader for Branching Org View (future)',
-    },
-};
-
-// Kept so the table lookup at the app root has one name to read.
-const FIELDS = COMMON;
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -152,17 +114,6 @@ function normName(s) {
 }
 
 // Normalize a hierarchical short code for prefix matching (e.g. "dsg a" → "DSGA").
-// Ids are compared across field types: `[E/F] Position ID` is a Number, while
-// both manager-id fields are lookups. readText calls getCellValueAsString
-// first, which applies the Number field's display formatting — so a position id
-// can arrive as "50,364,057" from one side and "50364057" from the other.
-// Strip everything that is not alphanumeric before comparing, rather than
-// depending on Airtable's formatting staying put. Without this every join fails
-// silently and the whole org flattens into roots.
-function normId(s) {
-    return String(s == null ? '' : s).normalize('NFKC').replace(/[^0-9a-zA-Z]/g, '').toUpperCase();
-}
-
 function normCode(s) {
     return String(s == null ? '' : s).normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 }
@@ -284,7 +235,7 @@ function buildOrg(records, cfg) {
             });
         }
         if (employeeIdField) {
-            const eid = normId(readText(r, employeeIdField));
+            const eid = normName(readText(r, employeeIdField));
             if (eid && !(eid in idByEmployeeId)) idByEmployeeId[eid] = r.id;
         }
     });
@@ -295,7 +246,7 @@ function buildOrg(records, cfg) {
     //   3. name match as a last resort.
     const resolveParentId = r => {
         if (managerIdField) {
-            const mid = normId(readText(r, managerIdField));
+            const mid = normName(readText(r, managerIdField));
             if (mid && idByEmployeeId[mid] && idByEmployeeId[mid] !== r.id) return idByEmployeeId[mid];
         }
         const {ids, names} = extractParentRef(r, parentField);
@@ -933,7 +884,7 @@ function OrgSection({org, members, totals, statusColors, showAvatar, onDrill, on
 
 // ─── Main Workday-style chart ─────────────────────────────────────────────────
 
-function WorkdayChart({table, fields}) {
+function WorkdayChart({table}) {
     const records = useRecords(table);
     const [focusIdState, setFocusIdState] = useState(null);
     const [managerFilter, setManagerFilter] = useState(() => new Set());
@@ -943,32 +894,29 @@ function WorkdayChart({table, fields}) {
     const boardRef = useRef(null);
 
     const cfg = useMemo(() => {
-        const nameField = fields.primaryNameSource && fields.primaryNameSource !== 'name'
-            ? findFieldByName(table, fields.primaryNameSource)
+        const nameField = FIELDS.primaryNameSource && FIELDS.primaryNameSource !== 'name'
+            ? findFieldByName(table, FIELDS.primaryNameSource)
             : null;
-        const parentField = fields.parentLinkField
-            ? findFieldByName(table, fields.parentLinkField)
+        const parentField = FIELDS.parentLinkField
+            ? findFieldByName(table, FIELDS.parentLinkField)
             : (table.fields.find(f => f.type === 'multipleRecordLinks') || null);
-        const departmentField = findFieldByName(table, fields.departmentField);
+        const departmentField = findFieldByName(table, FIELDS.departmentField);
         return {
             nameField,
-            jobTitleField: findFieldByName(table, fields.jobTitleField),
+            jobTitleField: findFieldByName(table, FIELDS.jobTitleField),
             departmentField,
-            statusField: findFieldByName(table, fields.statusField),
+            statusField: findFieldByName(table, FIELDS.statusField),
             parentField,
-            employeeIdField: findFieldByName(table, fields.employeeIdField),
-            managerIdField: findFieldByName(table, fields.managerIdField),
+            employeeIdField: findFieldByName(table, FIELDS.employeeIdField),
+            managerIdField: findFieldByName(table, FIELDS.managerIdField),
             // Org filter field, falling back to the department/supervisory org.
-            orgFilterField: findFieldByName(table, fields.orgFilterField) || departmentField,
-            leaderEmailField: findFieldByName(table, fields.leaderEmailField),
-            shortCodeField: findFieldByName(table, fields.shortCodeField),
-            visibleLeadersField: findFieldByName(table, fields.visibleLeadersField),
-            employeeDecisionField: findFieldByName(table, fields.employeeDecisionField),
+            orgFilterField: findFieldByName(table, FIELDS.orgFilterField) || departmentField,
+            leaderEmailField: findFieldByName(table, FIELDS.leaderEmailField),
+            shortCodeField: findFieldByName(table, FIELDS.shortCodeField),
+            visibleLeadersField: findFieldByName(table, FIELDS.visibleLeadersField),
+            employeeDecisionField: findFieldByName(table, FIELDS.employeeDecisionField),
         };
-        // `fields` switches when the viewer moves between the current and the
-        // future chart, so the config must re-resolve with it — otherwise the
-        // second tab renders the first tab's fields.
-    }, [table, fields]);
+    }, [table]);
     const cfgKey = Object.values(cfg).map(f => (f ? f.id : '∅')).join('|');
 
     const {nodeMap: fullNodeMap} = useMemo(
@@ -983,8 +931,8 @@ function WorkdayChart({table, fields}) {
     const session = useSession();
     const viewerEmail = normName(session && session.currentUser ? session.currentUser.email : '');
     const adminSet = useMemo(
-        () => new Set((fields.adminEmails || []).map(normName)),
-        [fields.adminEmails],
+        () => new Set((FIELDS.adminEmails || []).map(normName)),
+        [],
     );
     const scopingConfigured = !!(cfg.leaderEmailField || cfg.visibleLeadersField);
     const isAdmin = adminSet.has(viewerEmail);
@@ -1000,25 +948,17 @@ function WorkdayChart({table, fields}) {
                 if (n.visibleLeaders && n.visibleLeaders.includes(viewerEmail)) s.add(n.id);
             }
             if (s.size > 0) {
-                // Roche's access script puts the leader in their OWN list, so the
-                // scoped set normally already contains the leader's seat and is
-                // correctly rooted at them.
-                //
-                // Only when it does not — an access list of subordinates alone —
-                // pull in the parent of the top of the branch, so the leader still
-                // appears as the top box rather than the chart starting at their
-                // reports. Doing it unconditionally would show the viewer their own
-                // manager, one level higher than they should see.
-                const selfInScope = Object.values(fullNodeMap)
-                    .some(n => s.has(n.id) && n.email && n.email === viewerEmail);
-                if (!selfInScope) {
-                    const parents = new Set();
-                    for (const id of s) {
-                        const n = fullNodeMap[id];
-                        if (n && n.parentId && !s.has(n.parentId)) parents.add(n.parentId);
-                    }
-                    parents.forEach(pid => { if (fullNodeMap[pid]) s.add(pid); });
+                // The access field lists each record's SUPERIORS, so this set is the
+                // leader's subordinates — it excludes the leader's own seat, which
+                // sits up in the parent org they don't manage. Add the immediate
+                // parent(s) of the top of the scoped branch so the leader appears as
+                // the top box, with their direct reports hanging beneath it.
+                const parents = new Set();
+                for (const id of s) {
+                    const n = fullNodeMap[id];
+                    if (n && n.parentId && !s.has(n.parentId)) parents.add(n.parentId);
                 }
+                parents.forEach(pid => { if (fullNodeMap[pid]) s.add(pid); });
                 return s;
             }
         }
@@ -1377,140 +1317,6 @@ function WorkdayChart({table, fields}) {
 
 // ─── App ────────────────────────────────────────────────────────────────────
 
-// Is the signed-in person a manager in this state, and are they in the data at
-// all? Deliberately derived from the same two fields that draw the chart, so it
-// can never disagree with what the chart shows.
-//
-// Roche's access script includes a person in their own access list, which makes
-// three cases distinguishable: no rows at all means the viewer has not been
-// provisioned, their own row alone means they are not a manager in this state,
-// and their row plus reports means they are.
-function viewerStatus(records, table, fields, viewerEmail) {
-    const emailF = findFieldByName(table, fields.leaderEmailField);
-    const idF = findFieldByName(table, fields.employeeIdField);
-    const mgrF = findFieldByName(table, fields.managerIdField);
-    if (!emailF || !idF || !mgrF || !viewerEmail) {
-        return {resolved: false, found: false, directs: 0};
-    }
-    let myId = '';
-    for (const r of records) {
-        if (normName(readText(r, emailF)) === viewerEmail) {
-            myId = normId(readText(r, idF));
-            break;
-        }
-    }
-    if (!myId) return {resolved: true, found: false, directs: 0};
-    let directs = 0;
-    for (const r of records) {
-        if (normId(readText(r, mgrF)) === myId) directs++;
-    }
-    return {resolved: true, found: true, directs};
-}
-
-function Shell({children}) {
-    return (
-        <div className="org-root">
-            <div className="toolbar"><span className="app-title">Org Chart</span></div>
-            {children}
-        </div>
-    );
-}
-
-function OrgChartShell({table}) {
-    const records = useRecords(table);
-    const session = useSession();
-    const viewerEmail = normName(session && session.currentUser ? session.currentUser.email : '');
-    const [picked, setPicked] = useState(null);
-
-    const adminSet = useMemo(
-        () => new Set((COMMON.adminEmails || []).map(normName)),
-        [],
-    );
-    const isAdmin = adminSet.has(viewerEmail);
-
-    const current = useMemo(
-        () => viewerStatus(records, table, CHARTS.current, viewerEmail),
-        [records, table, viewerEmail],
-    );
-    const future = useMemo(
-        () => viewerStatus(records, table, CHARTS.future, viewerEmail),
-        [records, table, viewerEmail],
-    );
-
-    // An admin is not scoped to a branch, so the manager test does not apply to
-    // them — they get both charts.
-    const available = useMemo(() => {
-        if (isAdmin) return ['current', 'future'];
-        const a = [];
-        if (current.directs > 0) a.push('current');
-        if (future.directs > 0) a.push('future');
-        return a;
-    }, [isAdmin, current.directs, future.directs]);
-
-    const view = picked && available.includes(picked) ? picked : available[0];
-
-    if (!viewerEmail) {
-        return (
-            <Shell>
-                <div className="empty-state">
-                    This org chart is personalised, and your account could not be
-                    identified. If you are signed in and still see this, ask an
-                    administrator to check your email against the employee record.
-                </div>
-            </Shell>
-        );
-    }
-
-    // Not in the data at all, on either side — a provisioning gap, not an answer
-    // about anyone's job. Said differently from "you manage no one" on purpose.
-    if (!isAdmin && !current.found && !future.found) {
-        return (
-            <Shell>
-                <div className="empty-state">
-                    We could not find a record for <strong>{viewerEmail}</strong> in
-                    the organisation data. This is a set-up issue rather than
-                    anything about your role — please contact the project team.
-                </div>
-            </Shell>
-        );
-    }
-
-    // Scenario 4: present in the data, managing no one in either state.
-    if (available.length === 0) {
-        return (
-            <Shell>
-                <div className="empty-state">
-                    {/* PLACEHOLDER — awaiting agreed wording from HR. */}
-                    There is no org chart to show for your account.
-                </div>
-            </Shell>
-        );
-    }
-
-    return (
-        <div className="org-root org-root-tabbed">
-            {available.length > 1 && (
-                <div className="chart-tabs" role="tablist">
-                    {available.map(k => (
-                        <button
-                            key={k}
-                            role="tab"
-                            aria-selected={view === k}
-                            className={`chart-tab${view === k ? ' active' : ''}`}
-                            onClick={() => setPicked(k)}
-                        >
-                            {CHARTS[k].label}
-                        </button>
-                    ))}
-                </div>
-            )}
-            {/* `key` remounts the chart on a tab change so no filter, focus or
-                zoom carries over from the other organisation. */}
-            <WorkdayChart key={view} table={table} fields={CHARTS[view]} />
-        </div>
-    );
-}
-
 function OrgChartApp() {
     const base = useBase();
     const namedTable = FIELDS.tableName
@@ -1530,7 +1336,7 @@ function OrgChartApp() {
         );
     }
 
-    return <OrgChartShell table={table} />;
+    return <WorkdayChart table={table} />;
 }
 
 initializeBlock({interface: () => <OrgChartApp />});
