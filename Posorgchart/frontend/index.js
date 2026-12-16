@@ -1079,7 +1079,15 @@ function WorkdayChart({table, fields}) {
             walk(own.id);
             if (s.size > 0) return s;
         }
-        // 3) Fall back to short-code prefix from the viewer's own leader node.
+        // 3) No row of the viewer's own to anchor on. That is normal here: the
+        //    access field does not always list a leader on their own position,
+        //    so an interface filtered on "is current user" delivers the team
+        //    without the leader. Returning an empty set would read as "no view
+        //    available" while the person's whole organisation sits in the rows
+        //    we were handed. Show those rows instead — Airtable has already
+        //    decided which ones reach us.
+        if (!own && Object.keys(fullNodeMap).length > 0) return null;
+        // 4) Fall back to short-code prefix from the viewer's own leader node.
         const leaderNode = own;
         if (leaderNode && leaderNode.shortCode) {
             const code = leaderNode.shortCode;
@@ -1447,7 +1455,7 @@ function viewerStatus(records, table, fields, viewerEmail) {
     const idF = findFieldByName(table, fields.employeeIdField);
     const mgrF = findFieldByName(table, fields.managerIdField);
     if (!emailF || !idF || !mgrF || !viewerEmail) {
-        return {resolved: false, found: false, directs: 0};
+        return {resolved: false, found: false, directs: 0, anyRows: records.length > 0};
     }
     let myId = '';
     for (const r of records) {
@@ -1456,12 +1464,12 @@ function viewerStatus(records, table, fields, viewerEmail) {
             break;
         }
     }
-    if (!myId) return {resolved: true, found: false, directs: 0};
+    if (!myId) return {resolved: true, found: false, directs: 0, anyRows: records.length > 0};
     let directs = 0;
     for (const r of records) {
         if (normId(readText(r, mgrF)) === myId) directs++;
     }
-    return {resolved: true, found: true, directs};
+    return {resolved: true, found: true, directs, anyRows: records.length > 0};
 }
 
 function Shell({children}) {
@@ -1496,13 +1504,24 @@ function OrgChartShell({table}) {
 
     // An admin is not scoped to a branch, so the manager test does not apply to
     // them — they get both charts.
+    //
+    // The viewer's own row may be absent even when they are a manager. Roche's
+    // access field does not always list a leader on their own position, so an
+    // interface filtered on "is current user" hands the extension that leader's
+    // whole team and not their own seat. Their reports are right there; the one
+    // row we would have anchored on is the one missing. When that happens we
+    // cannot count anyone's reports, so we show both charts and let each render
+    // what it was given — the rows that arrived are already the rows Airtable
+    // decided this person may see.
+    const anchored = current.found || future.found;
     const available = useMemo(() => {
         if (isAdmin) return ['current', 'future'];
+        if (!anchored) return ['current', 'future'];
         const a = [];
         if (current.directs > 0) a.push('current');
         if (future.directs > 0) a.push('future');
         return a;
-    }, [isAdmin, current.directs, future.directs]);
+    }, [isAdmin, anchored, current.directs, future.directs]);
 
     const view = picked && available.includes(picked) ? picked : available[0];
 
@@ -1518,9 +1537,10 @@ function OrgChartShell({table}) {
         );
     }
 
-    // Not in the data at all, on either side — a provisioning gap, not an answer
-    // about anyone's job. Said differently from "you manage no one" on purpose.
-    if (!isAdmin && !current.found && !future.found) {
+    // Not in the data at all — no rows reached the extension. This is the only
+    // case that is genuinely a provisioning gap. Having no row of your OWN is
+    // not: see the note on `anchored` above.
+    if (!isAdmin && !current.anyRows && !future.anyRows) {
         return (
             <Shell>
                 <div className="empty-state">
