@@ -116,7 +116,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-16c';
+const BUILD = 'build 2026-12-16d';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1135,6 +1135,26 @@ function WorkdayChart({table, fields}) {
         return deriveRootsTotals(m);
     }, [scope, fullNodeMap]);
 
+    // How many rows name a manager that is not among the rows we were given.
+    // A row whose PARENT is missing shows up as a stray root, which is at least
+    // visible. A row whose CHILDREN are missing cannot be detected from in here
+    // at all — the branch simply ends, and a truncated org looks exactly like a
+    // small one. That is why the row count sits in the toolbar.
+    const dangling = useMemo(() => {
+        if (!cfg.managerIdField || !cfg.employeeIdField) return 0;
+        const have = new Set();
+        (records || []).forEach(r => {
+            const e = normId(readText(r, cfg.employeeIdField));
+            if (e) have.add(e);
+        });
+        let n = 0;
+        (records || []).forEach(r => {
+            const m = normId(readText(r, cfg.managerIdField));
+            if (m && !have.has(m)) n++;
+        });
+        return n;
+    }, [records, cfg.managerIdField, cfg.employeeIdField]);
+
     // A manager field that fails to resolve produces no parent links at all.
     // The chart still renders — every row becomes a root and the biggest, or
     // alphabetically first, wins the focus — so the failure looks like real
@@ -1301,6 +1321,12 @@ function WorkdayChart({table, fields}) {
             <div className="toolbar">
                 <div className="toolbar-left">
                     <span className="app-title">Org Chart</span>
+                    <span className="row-count" title={
+                        `${(records || []).length} rows reached this chart.` +
+                        (dangling ? ` ${dangling} of them name a manager that is not among them.` : '')
+                    }>
+                        {(records || []).length} positions{dangling ? ` · ${dangling} detached` : ''}
+                    </span>
                     <CheckboxFilter
                         label="Manager"
                         options={managerOptions}

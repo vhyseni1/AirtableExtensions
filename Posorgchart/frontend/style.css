@@ -821,3 +821,17 @@
     font-size: 12px;
     line-height: 1.5;
 }
+
+/* How many rows actually reached the chart. A filtered data source is
+   invisible from inside — a branch simply ends — so the count is the only way
+   to tell a small org from a truncated one. */
+.row-count {
+    margin-left: 10px;
+    padding: 2px 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 999px;
+    font-size: 10.5px;
+    color: #64748b;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
