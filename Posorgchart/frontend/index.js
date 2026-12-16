@@ -93,7 +93,7 @@ const CHARTS = {
         departmentField: '[E] Supervisory Organization',
         orgFilterField: '[E] Supervisory Organization',
         parentLinkField: '[E] Manager Name \u{1F50D}',
-        managerIdField: 'Manager Position ID (from [E] LINK TO POSITION DATA INPUT)',
+        managerIdField: 'Manager Position ID (from [E] LINK TO POSITION DATA INPUT \u{1F517})',
         visibleLeadersField: 'Leader for Branching Org View (current)',
         visibleLeaderEmailsField: '[T] Current Leaders Email Addresses',
     },
@@ -116,7 +116,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-16b';
+const BUILD = 'build 2026-12-16c';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1135,6 +1135,14 @@ function WorkdayChart({table, fields}) {
         return deriveRootsTotals(m);
     }, [scope, fullNodeMap]);
 
+    // A manager field that fails to resolve produces no parent links at all.
+    // The chart still renders — every row becomes a root and the biggest, or
+    // alphabetically first, wins the focus — so the failure looks like real
+    // data. Name it instead.
+    const mapWarning = !cfg.managerIdField
+        ? `The field "${fields.managerIdField}" did not resolve, so no reporting lines could be drawn.`
+        : null;
+
     const statusColors = useMemo(() => buildStatusColors(nodeMap), [nodeMap]);
     const hasStatus = Object.keys(statusColors).length > 0;
 
@@ -1177,8 +1185,15 @@ function WorkdayChart({table, fields}) {
 
     const defaultFocusId = useMemo(() => {
         if (rootIds.length === 0) return null;
+        // The viewer's own seat, when it is in view. The access field does not
+        // always list a leader on their own position, so their reports can end
+        // up as separate roots; picking the largest then lands on one report's
+        // branch, or on whichever name sorts first. Their own card is the right
+        // place to open.
+        const mine = Object.values(nodeMap).find(n => n.emails.includes(viewerEmail));
+        if (mine) return mine.id;
         return [...rootIds].sort((a, b) => (totals[b] || 0) - (totals[a] || 0))[0];
-    }, [rootIds, totals]);
+    }, [rootIds, totals, nodeMap, viewerEmail]);
 
     const focusId = (focusIdState && nodeMap[focusIdState]) ? focusIdState : defaultFocusId;
     const focus = focusId ? nodeMap[focusId] : null;
@@ -1358,6 +1373,9 @@ function WorkdayChart({table, fields}) {
                 </div>
             )}
 
+            {mapWarning && (
+                <div className="map-warning" role="status">{mapWarning}</div>
+            )}
             {/* Board */}
             <div className="board-scroll">
                 {orgActive ? (
