@@ -116,7 +116,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-16a';
+const BUILD = 'build 2026-12-16b';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -187,6 +187,18 @@ function readEmailList(record, field) {
         .split(/[,;]+/)
         .map(x => normName(x))
         .filter(Boolean);
+}
+
+// The viewer's own address, from a field that may be a plain email or a lookup.
+// readText joins a multi-value lookup with ", ", so comparing the whole cell
+// with === silently fails the moment the lookup returns more than one value.
+// Compare the parts.
+function emailsOf(record, field) {
+    if (!field) return [];
+    return readText(record, field)
+        .split(/[,;\s]+/)
+        .map(x => normName(x))
+        .filter(x => x.includes('@'));
 }
 
 function readCollaboratorEmails(record, field) {
@@ -291,7 +303,7 @@ function buildOrg(records, cfg) {
             department: readText(r, departmentField),
             org: readText(r, orgFilterField),
             status: readText(r, statusField),
-            email: normName(readText(r, leaderEmailField)),
+            emails: emailsOf(r, leaderEmailField),
             shortCode: normCode(readText(r, shortCodeField)),
             visibleLeaders: [
                 ...readCollaboratorEmails(r, visibleLeadersField),
@@ -1051,7 +1063,7 @@ function WorkdayChart({table, fields}) {
                 // reports. Doing it unconditionally would show the viewer their own
                 // manager, one level higher than they should see.
                 const selfInScope = Object.values(fullNodeMap)
-                    .some(n => s.has(n.id) && n.email && n.email === viewerEmail);
+                    .some(n => s.has(n.id) && n.emails.includes(viewerEmail));
                 if (!selfInScope) {
                     const parents = new Set();
                     for (const id of s) {
@@ -1071,7 +1083,7 @@ function WorkdayChart({table, fields}) {
         //    everyone beneath it. Enforcement is the native Airtable filter's
         //    job; failing closed here only hides a chart the person is
         //    entitled to see.
-        const own = Object.values(fullNodeMap).find(n => n.email && n.email === viewerEmail);
+        const own = Object.values(fullNodeMap).find(n => n.emails.includes(viewerEmail));
         if (own) {
             const s = new Set();
             const walk = id => {
@@ -1465,7 +1477,7 @@ function viewerStatus(recordsIn, table, fields, viewerEmail) {
     }
     let myId = '';
     for (const r of records) {
-        if (normName(readText(r, emailF)) === viewerEmail) {
+        if (emailsOf(r, emailF).includes(viewerEmail)) {
             myId = normId(readText(r, idF));
             break;
         }
