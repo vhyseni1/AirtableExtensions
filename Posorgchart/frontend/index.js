@@ -114,6 +114,10 @@ const CHARTS = {
 // Kept so the table lookup at the app root has one name to read.
 const FIELDS = COMMON;
 
+// Shown on any dead-end screen so a screenshot identifies the deployed build.
+// Bump it when releasing.
+const BUILD = 'build 2026-12-16a';
+
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
 // Read a field as text. Falls back to getCellValue for linked-record / lookup
@@ -1450,7 +1454,9 @@ function WorkdayChart({table, fields}) {
 // three cases distinguishable: no rows at all means the viewer has not been
 // provisioned, their own row alone means they are not a manager in this state,
 // and their row plus reports means they are.
-function viewerStatus(records, table, fields, viewerEmail) {
+function viewerStatus(recordsIn, table, fields, viewerEmail) {
+    // useRecords can return null before the records arrive.
+    const records = recordsIn || [];
     const emailF = findFieldByName(table, fields.leaderEmailField);
     const idF = findFieldByName(table, fields.employeeIdField);
     const mgrF = findFieldByName(table, fields.managerIdField);
@@ -1525,6 +1531,16 @@ function OrgChartShell({table}) {
 
     const view = picked && available.includes(picked) ? picked : available[0];
 
+    // Printed under any dead-end message. Three different causes have been
+    // producing one sentence, and from a screenshot they look identical: no
+    // rows at all, rows but no row of the viewer's own, or a field name that
+    // did not resolve. Say which, and say which build said it, so the next
+    // report is one line instead of a round trip.
+    const diagnostic = `${BUILD} · rows ${(records || []).length}` +
+        ` · email field ${current.resolved ? 'resolved' : 'NOT RESOLVED'}` +
+        ` · your row ${current.found || future.found ? 'found' : 'not found'}` +
+        ` · reports now ${current.directs}, future ${future.directs}`;
+
     if (!viewerEmail) {
         return (
             <Shell>
@@ -1547,6 +1563,7 @@ function OrgChartShell({table}) {
                     We could not find a record for <strong>{viewerEmail}</strong> in
                     the organisation data. This is a set-up issue rather than
                     anything about your role — please contact the project team.
+                    <div className="empty-diag">{diagnostic}</div>
                 </div>
             </Shell>
         );
@@ -1559,6 +1576,7 @@ function OrgChartShell({table}) {
                 <div className="empty-state">
                     {/* PLACEHOLDER — awaiting agreed wording from HR. */}
                     There is no org chart to show for your account.
+                    <div className="empty-diag">{diagnostic}</div>
                 </div>
             </Shell>
         );

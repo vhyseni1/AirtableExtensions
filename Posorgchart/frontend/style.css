@@ -797,3 +797,13 @@
 @media (prefers-reduced-motion: reduce) {
     .chart-tab { transition: none; }
 }
+
+/* Diagnostic line under a dead-end message. Deliberately quiet: it is for the
+   person reporting the problem to screenshot, not for everyday reading. */
+.empty-diag {
+    margin-top: 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: #94a3b8;
+    word-break: break-word;
+}
