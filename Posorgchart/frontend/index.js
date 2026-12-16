@@ -87,12 +87,15 @@ const CHARTS = {
         ...COMMON,
         key: 'current',
         label: 'Current organisation',
-        jobTitleField: '[E-REF] Title',
+        // [E-REF] Title does not exist in the base — the current-state analogue
+        // of [F-REF] Title is the business title.
+        jobTitleField: '[E] Business Title',
         departmentField: '[E] Supervisory Organization',
         orgFilterField: '[E] Supervisory Organization',
         parentLinkField: '[E] Manager Name \u{1F50D}',
         managerIdField: 'Manager Position ID (from [E] LINK TO POSITION DATA INPUT)',
         visibleLeadersField: 'Leader for Branching Org View (current)',
+        visibleLeaderEmailsField: '[T] Current Leaders Email Addresses',
     },
     future: {
         ...COMMON,
@@ -104,6 +107,7 @@ const CHARTS = {
         parentLinkField: '[I] Future Manager',
         managerIdField: 'Position ID (Manager) (from [F] Supervisory Organization \u{1F517})',
         visibleLeadersField: 'Leader for Branching Org View (future)',
+        visibleLeaderEmailsField: '[T] Future Leaders Email Addresses',
     },
 };
 
@@ -168,6 +172,19 @@ function normCode(s) {
 }
 
 // Emails of every collaborator in a multipleCollaborators cell (lowercased).
+// A text field holding leader addresses, comma- or semicolon-separated. Used
+// alongside the collaborator field, not instead of it: the collaborator field
+// is what an Airtable "is current user" filter needs, but it silently omits
+// anyone whose address does not resolve to a real Airtable user, so on its own
+// it can leave a leader with no scope at all.
+function readEmailList(record, field) {
+    if (!field) return [];
+    return readText(record, field)
+        .split(/[,;]+/)
+        .map(x => normName(x))
+        .filter(Boolean);
+}
+
 function readCollaboratorEmails(record, field) {
     if (!field) return [];
     let v;
@@ -230,7 +247,8 @@ function extractParentRef(record, parentField) {
 function buildOrg(records, cfg) {
     const {parentField, nameField, jobTitleField, departmentField, statusField,
         employeeIdField, managerIdField, orgFilterField, leaderEmailField,
-        shortCodeField, visibleLeadersField, employeeDecisionField} = cfg;
+        shortCodeField, visibleLeadersField, visibleLeaderEmailsField,
+        employeeDecisionField} = cfg;
 
     // Map each decision value to its native Airtable colour (so the chip matches
     // the single-select swatches exactly). Keyed by normalised choice name.
@@ -251,6 +269,7 @@ function buildOrg(records, cfg) {
     const nodeMap = {};
     const idByName = {};
     const idByEmployeeId = {}; // employee-id value → record id
+    const placedById = {};  // same key → does that row have a manager?
 
     records.forEach(r => {
         const incumbent = incumbentName(r, nameField);
@@ -270,7 +289,10 @@ function buildOrg(records, cfg) {
             status: readText(r, statusField),
             email: normName(readText(r, leaderEmailField)),
             shortCode: normCode(readText(r, shortCodeField)),
-            visibleLeaders: readCollaboratorEmails(r, visibleLeadersField),
+            visibleLeaders: [
+                ...readCollaboratorEmails(r, visibleLeadersField),
+                ...readEmailList(r, visibleLeaderEmailsField),
+            ],
             decision: readText(r, employeeDecisionField),
             decisionStyle: decisionStyleByName[normName(readText(r, employeeDecisionField))] || null,
             childIds: [],
@@ -285,7 +307,21 @@ function buildOrg(records, cfg) {
         }
         if (employeeIdField) {
             const eid = normId(readText(r, employeeIdField));
-            if (eid && !(eid in idByEmployeeId)) idByEmployeeId[eid] = r.id;
+            if (eid) {
+                // Two rows can share a position id — in the live base one seat
+                // appears twice, once as a bare stub with no manager and no
+                // organisation. Taking the first would hang that position's
+                // reports off the stub, so prefer the row that is actually
+                // placed in the hierarchy. Among equals, the first still wins.
+                const placed = !!normId(readText(r, managerIdField));
+                if (!(eid in idByEmployeeId)) {
+                    idByEmployeeId[eid] = r.id;
+                    placedById[eid] = placed;
+                } else if (placed && !placedById[eid]) {
+                    idByEmployeeId[eid] = r.id;
+                    placedById[eid] = true;
+                }
+            }
         }
     });
 
@@ -963,6 +999,7 @@ function WorkdayChart({table, fields}) {
             leaderEmailField: findFieldByName(table, fields.leaderEmailField),
             shortCodeField: findFieldByName(table, fields.shortCodeField),
             visibleLeadersField: findFieldByName(table, fields.visibleLeadersField),
+            visibleLeaderEmailsField: findFieldByName(table, fields.visibleLeaderEmailsField),
             employeeDecisionField: findFieldByName(table, fields.employeeDecisionField),
         };
         // `fields` switches when the viewer moves between the current and the
@@ -1022,8 +1059,28 @@ function WorkdayChart({table, fields}) {
                 return s;
             }
         }
-        // 2) Fall back to short-code prefix from the viewer's own leader node.
-        const leaderNode = Object.values(fullNodeMap).find(n => n.email && n.email === viewerEmail);
+        // 2) Nothing matched the access fields. That is not the same as "no
+        //    access": it is what happens when the collaborator field cannot be
+        //    read, or when the leader simply was not written into it. We can
+        //    still draw their organisation, because the hierarchy itself says
+        //    who reports to them — so fall back to their own seat plus
+        //    everyone beneath it. Enforcement is the native Airtable filter's
+        //    job; failing closed here only hides a chart the person is
+        //    entitled to see.
+        const own = Object.values(fullNodeMap).find(n => n.email && n.email === viewerEmail);
+        if (own) {
+            const s = new Set();
+            const walk = id => {
+                if (!id || s.has(id)) return;
+                s.add(id);
+                const n = fullNodeMap[id];
+                if (n) n.childIds.forEach(walk);
+            };
+            walk(own.id);
+            if (s.size > 0) return s;
+        }
+        // 3) Fall back to short-code prefix from the viewer's own leader node.
+        const leaderNode = own;
         if (leaderNode && leaderNode.shortCode) {
             const code = leaderNode.shortCode;
             const s = new Set();
