@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-22c';
+const BUILD = 'build 2026-12-22d';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1257,12 +1257,23 @@ function WorkdayChart({table, fields, viewerName = '', isBP = false}) {
             .map(([what, k]) => ({what, name: fields[k]}));
     }, [cfg, fields, isBP]);
 
+    // The id field is how the tree is meant to be built. When it is missing but
+    // the manager NAME field is present, the chart still draws lines — by name
+    // match, which is the least reliable rung of the ladder and wrong wherever
+    // two people share a name or a name is an alias. Saying "no reporting
+    // lines" there is plainly false: the reader can see lines. Say what is
+    // actually happening instead.
+    const drawsByName = !cfg.managerIdField && !!cfg.parentField;
     const mapWarning = missingFields.length === 0 ? null : (
         <>
-            This element does not expose {missingFields.length === 1 ? 'a field' : 'fields'} the
-            chart needs, so {missingFields.some(f => f.what === 'the reporting lines')
-                ? 'no reporting lines could be drawn' : 'it cannot render correctly'}.
-            Add {missingFields.length === 1 ? 'it' : 'them'} under <strong>Data &rsaquo; Fields</strong> in
+            {drawsByName
+                ? <>These reporting lines were matched on <strong>manager name</strong>,
+                    not on position id, because the id field below is not exposed. Name
+                    matching is unreliable wherever a name is duplicated or an alias, so
+                    treat this chart as approximate until it is added.</>
+                : <>This element does not expose {missingFields.length === 1 ? 'a field' : 'fields'} the
+                    chart needs, so it cannot draw reporting lines.</>}
+            {' '}Add {missingFields.length === 1 ? 'it' : 'them'} under <strong>Data &rsaquo; Fields</strong> in
             the element&rsquo;s settings:
             <ul className="map-warning-list">
                 {missingFields.map(f => (
