@@ -835,3 +835,13 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
+
+.map-warning-list { margin: 7px 0 0; padding-left: 18px; }
+.map-warning-list li { margin-bottom: 3px; }
+.map-warning-list code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    background: rgba(146, 64, 14, .09);
+    padding: 1px 4px;
+    border-radius: 3px;
+}

@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-22b';
+const BUILD = 'build 2026-12-22c';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1238,13 +1238,39 @@ function WorkdayChart({table, fields, viewerName = '', isBP = false}) {
         return n;
     }, [records, cfg.managerIdField, cfg.employeeIdField]);
 
-    // A manager field that fails to resolve produces no parent links at all.
-    // The chart still renders — every row becomes a root and the biggest, or
-    // alphabetically first, wins the focus — so the failure looks like real
-    // data. Name it instead.
-    const mapWarning = !cfg.managerIdField
-        ? `The field "${fields.managerIdField}" did not resolve, so no reporting lines could be drawn.`
-        : null;
+    // Which configured fields the element does not expose.
+    //
+    // An interface extension sees only the fields the element is set to show,
+    // not every field in the table, so a name that is spelled correctly still
+    // fails to resolve until someone ticks it in Data > Fields. Nothing errors:
+    // without a manager field every row becomes a root and the chart renders a
+    // flat list that looks like data. Name the fields and name the fix.
+    const missingFields = useMemo(() => {
+        const need = [
+            ['the reporting lines', 'managerIdField'],
+            ['the join key', 'employeeIdField'],
+            ['the name on each card', 'primaryNameSource'],
+        ];
+        if (isBP) need.push(['who may see each row', 'visibleLeadersField']);
+        return need
+            .filter(([, k]) => fields[k] && !cfg[k === 'primaryNameSource' ? 'nameField' : k])
+            .map(([what, k]) => ({what, name: fields[k]}));
+    }, [cfg, fields, isBP]);
+
+    const mapWarning = missingFields.length === 0 ? null : (
+        <>
+            This element does not expose {missingFields.length === 1 ? 'a field' : 'fields'} the
+            chart needs, so {missingFields.some(f => f.what === 'the reporting lines')
+                ? 'no reporting lines could be drawn' : 'it cannot render correctly'}.
+            Add {missingFields.length === 1 ? 'it' : 'them'} under <strong>Data &rsaquo; Fields</strong> in
+            the element&rsquo;s settings:
+            <ul className="map-warning-list">
+                {missingFields.map(f => (
+                    <li key={f.name}><code>{f.name}</code> — {f.what}</li>
+                ))}
+            </ul>
+        </>
+    );
 
     const statusColors = useMemo(() => buildStatusColors(nodeMap), [nodeMap]);
     const hasStatus = Object.keys(statusColors).length > 0;
