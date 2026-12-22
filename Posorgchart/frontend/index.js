@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-22d';
+const BUILD = 'build 2026-12-22e';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1263,23 +1263,54 @@ function WorkdayChart({table, fields, viewerName = '', isBP = false}) {
     // two people share a name or a name is an alias. Saying "no reporting
     // lines" there is plainly false: the reader can see lines. Say what is
     // actually happening instead.
-    const drawsByName = !cfg.managerIdField && !!cfg.parentField;
-    const mapWarning = missingFields.length === 0 ? null : (
+    // How many reporting lines came from the id field, which is the reliable
+    // path, versus the name fallback.
+    //
+    // A field that resolves but is EMPTY was invisible: emptying the
+    // supervisory org empties the manager-id lookup that hangs off it, the
+    // tree quietly rebuilds itself from manager names, and the chart looks
+    // untouched. The id field resolving is not the same as it being used.
+    const linkSource = useMemo(() => {
+        const edges = Object.values(fullNodeMap).filter(n => n.parentId).length;
+        if (!cfg.managerIdField || !cfg.employeeIdField) return {edges, byId: 0};
+        const have = new Set();
+        (records || []).forEach(r => {
+            const e = normId(readText(r, cfg.employeeIdField));
+            if (e) have.add(e);
+        });
+        let byId = 0;
+        (records || []).forEach(r => {
+            const m = normId(readText(r, cfg.managerIdField));
+            if (m && have.has(m)) byId++;
+        });
+        return {edges, byId};
+    }, [records, fullNodeMap, cfg.managerIdField, cfg.employeeIdField]);
+
+    const drawsByName = linkSource.edges > 0 && linkSource.byId === 0;
+    const mapWarning = (missingFields.length === 0 && !drawsByName) ? null : (
         <>
             {drawsByName
-                ? <>These reporting lines were matched on <strong>manager name</strong>,
-                    not on position id, because the id field below is not exposed. Name
-                    matching is unreliable wherever a name is duplicated or an alias, so
-                    treat this chart as approximate until it is added.</>
+                ? <>All {linkSource.edges} reporting lines here were matched on{' '}
+                    <strong>manager name</strong>, not on position id
+                    {missingFields.length > 0
+                        ? <>, because the id field below is not exposed</>
+                        : <>, because <code>{fields.managerIdField}</code> is empty on every
+                            row that reached this chart</>}.
+                    Name matching is unreliable wherever a name is duplicated or an alias,
+                    so treat this chart as approximate.</>
                 : <>This element does not expose {missingFields.length === 1 ? 'a field' : 'fields'} the
                     chart needs, so it cannot draw reporting lines.</>}
-            {' '}Add {missingFields.length === 1 ? 'it' : 'them'} under <strong>Data &rsaquo; Fields</strong> in
-            the element&rsquo;s settings:
-            <ul className="map-warning-list">
-                {missingFields.map(f => (
-                    <li key={f.name}><code>{f.name}</code> — {f.what}</li>
-                ))}
-            </ul>
+            {missingFields.length > 0 && (
+                <>
+                    {' '}Add {missingFields.length === 1 ? 'it' : 'them'} under{' '}
+                    <strong>Data &rsaquo; Fields</strong> in the element&rsquo;s settings:
+                    <ul className="map-warning-list">
+                        {missingFields.map(f => (
+                            <li key={f.name}><code>{f.name}</code> — {f.what}</li>
+                        ))}
+                    </ul>
+                </>
+            )}
         </>
     );
 

@@ -13,7 +13,8 @@ if (!existsSync(CSV)) {
         `or run:  npm test -- "C:\\path\\to\\export.csv"`);
     process.exit(1);
 }
-const {table,records,objs}=H.load(CSV);
+const all=H.load(CSV);
+const {table,records,objs}=all;
 
 // The scope + prune the component performs, transcribed from WorkdayChart.
 function scopeAndPrune(full, viewerEmail, cfg){
@@ -99,6 +100,25 @@ for (const key of ['current','future']) {
     check(`bp/${key}/${who} has a chart`, s.size>0 && !!top);
     console.log(`  ${who.slice(0,32).padEnd(32)} scope ${String(s.size).padStart(3)} · roots ${String(rootIds.length).padStart(2)} · opens on ${top?m[top].displayName.slice(0,24):'-'}`);
   }
+}
+
+// ── Diagnostics ─────────────────────────────────────────────────────────────
+// Emptying the supervisory org empties the manager-id lookup that hangs off
+// it. The field still resolves, so nothing is "missing"; the tree just
+// rebuilds itself from manager names and the chart looks untouched. Pin that
+// the id path really does go to zero, since that is what the banner keys on.
+{
+  const SO='[F] Supervisory Organization \u{1F517}';
+  const MID='Position ID (Manager) (from [F] Supervisory Organization \u{1F517})';
+  const blanked=H.makeTable(all.objs.map(o=>({...o,[SO]:'',[MID]:''})));
+  const cfg=H.resolveFields(blanked.table,H.CHARTS.future);
+  const {nodeMap}=H.buildOrg(blanked.records,cfg);
+  const edges=Object.values(nodeMap).filter(n=>n.parentId).length;
+  const have=new Set(blanked.records.map(r=>r.getCellValueAsString({name:'[E/F] Position ID'})).filter(Boolean));
+  const byId=blanked.records.filter(r=>{const m=r.getCellValueAsString({name:MID}); return m&&have.has(m);}).length;
+  check('empty manager-id field still resolves (so nothing reads as missing)', !!cfg.managerIdField);
+  check('no line comes from the id path once it is empty', byId===0, `byId ${byId}`);
+  check('lines are still drawn, by name fallback', edges>0, `${edges} edges`);
 }
 console.log(`\n${fail} failed, ${pass} passed`);
 bad.slice(0,12).forEach(b=>console.log('  FAIL '+b));
