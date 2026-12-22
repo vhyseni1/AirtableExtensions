@@ -1,6 +1,7 @@
 import {
     initializeBlock,
     useBase,
+    useCustomProperties,
     useRecords,
     useSession,
     expandRecord,
@@ -111,12 +112,44 @@ const CHARTS = {
     },
 };
 
+// Business partners. Structurally the same as a manager chart — a field
+// listing who may see each row — but the field is the permission tag's access
+// list rather than the leader chain, and a BP is not in their own population.
+const BP_ACCESS_FIELD = 'Access to data (from Permission Tagging)';
+
+const BP_CHARTS = {
+    current: {...CHARTS.current, label: 'Current organisation',
+        visibleLeadersField: BP_ACCESS_FIELD, visibleLeaderEmailsField: null},
+    future: {...CHARTS.future, label: 'Future organisation',
+        visibleLeadersField: BP_ACCESS_FIELD, visibleLeaderEmailsField: null},
+};
+
+// The Interface Designer shows this in the element's properties panel, so one
+// extension serves both audiences and each interface is set once. Deliberately
+// not auto-detected from the data: four of the five business partners in the
+// base are also managers, so a rule like "the BP field wins" would take their
+// manager view away from them.
+const AUDIENCE = {MANAGER: 'manager', BP: 'bp'};
+
+function getCustomProperties() {
+    return [{
+        key: 'audience',
+        label: 'Audience',
+        type: 'enum',
+        possibleValues: [
+            {value: AUDIENCE.MANAGER, label: 'Managers — their own reporting line'},
+            {value: AUDIENCE.BP, label: 'Business partners — the orgs they are tagged on'},
+        ],
+        defaultValue: AUDIENCE.MANAGER,
+    }];
+}
+
 // Kept so the table lookup at the app root has one name to read.
 const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-22a';
+const BUILD = 'build 2026-12-22b';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -201,14 +234,37 @@ function emailsOf(record, field) {
         .filter(x => x.includes('@'));
 }
 
-function readCollaboratorEmails(record, field) {
+// Everyone named by an access field, as normalised tokens — addresses AND
+// display names, because the field may be a collaborator field (which carries
+// both), a lookup of one, or plain text holding either. The signed-in user is
+// matched against this list by email or by name, so neither shape blocks it.
+function readPeople(record, field) {
     if (!field) return [];
-    let v;
-    try { v = record.getCellValue(field); } catch { return []; }
     const out = [];
-    const visit = it => { if (it && typeof it === 'object' && it.email) out.push(normName(it.email)); };
+    let v;
+    try { v = record.getCellValue(field); } catch { v = null; }
+    const visit = it => {
+        if (!it) return;
+        if (typeof it === 'string') {
+            // A plain-text cell holds the whole list in one string; pushing it
+            // unsplit makes one token nobody ever matches.
+            it.split(/[,;]+/).forEach(x => { const t = normName(x); if (t) out.push(t); });
+            return;
+        }
+        if (typeof it === 'object') {
+            if (it.email) out.push(normName(it.email));
+            if (it.name) out.push(normName(it.name));
+        }
+    };
     if (Array.isArray(v)) v.forEach(visit);
     else visit(v);
+    // Fall back to the rendered text when the cell gives no objects at all.
+    if (out.length === 0) {
+        readText(record, field).split(/[,;]+/).forEach(x => {
+            const t = normName(x);
+            if (t) out.push(t);
+        });
+    }
     return out;
 }
 
@@ -334,7 +390,7 @@ function buildOrg(records, cfg) {
             emails: emailsOf(r, leaderEmailField),
             shortCode: normCode(readText(r, shortCodeField)),
             visibleLeaders: [
-                ...readCollaboratorEmails(r, visibleLeadersField),
+                ...readPeople(r, visibleLeadersField),
                 ...readEmailList(r, visibleLeaderEmailsField),
             ],
             decision: readText(r, employeeDecisionField),
@@ -1013,7 +1069,7 @@ function OrgSection({org, members, totals, statusColors, showAvatar, onDrill, on
 
 // ─── Main Workday-style chart ─────────────────────────────────────────────────
 
-function WorkdayChart({table, fields}) {
+function WorkdayChart({table, fields, viewerName = '', isBP = false}) {
     const records = useRecords(table);
     const [focusIdState, setFocusIdState] = useState(null);
     const [managerFilter, setManagerFilter] = useState(() => new Set());
@@ -1053,7 +1109,8 @@ function WorkdayChart({table, fields}) {
         if (cfg.visibleLeadersField) {
             const s = new Set();
             for (const n of Object.values(fullNodeMap)) {
-                if (n.visibleLeaders && n.visibleLeaders.includes(viewerEmail)) s.add(n.id);
+                const ls = n.visibleLeaders || [];
+                if (ls.includes(viewerEmail) || (viewerName && ls.includes(viewerName))) s.add(n.id);
             }
             // Whatever the access field says, a manager sees the people who
             // report to them. Two leaders in the live base are tagged on a
@@ -1061,7 +1118,7 @@ function WorkdayChart({table, fields}) {
             // reports; without this they get a tab and an all-but-empty chart.
             // This only ever shows rows Airtable already handed us — the access
             // field is for enforcement, and enforcement happens upstream.
-            const me = nodeForViewer(fullNodeMap, viewerEmail);
+            const me = isBP ? null : nodeForViewer(fullNodeMap, viewerEmail);
             if (me) {
                 // `seen` is separate from `s` on purpose. Guarding the walk on
                 // `s` aborts at the root whenever the viewer's own row is
@@ -1087,8 +1144,8 @@ function WorkdayChart({table, fields}) {
                 // appears as the top box rather than the chart starting at their
                 // reports. Doing it unconditionally would show the viewer their own
                 // manager, one level higher than they should see.
-                const selfNode = nodeForViewer(fullNodeMap, viewerEmail);
-                const selfInScope = !!selfNode && s.has(selfNode.id);
+                const selfNode = isBP ? null : nodeForViewer(fullNodeMap, viewerEmail);
+                const selfInScope = isBP || (!!selfNode && s.has(selfNode.id));
                 if (!selfInScope) {
                     const parents = new Set();
                     for (const id of s) {
@@ -1140,7 +1197,8 @@ function WorkdayChart({table, fields}) {
             return s;
         }
         return new Set();
-    }, [scopingConfigured, isAdmin, viewerEmail, fullNodeMap, cfg.visibleLeadersField]);
+         
+    }, [scopingConfigured, isAdmin, viewerEmail, viewerName, isBP, fullNodeMap, cfg.visibleLeadersField]);
 
     const noView = scopingConfigured && !isAdmin && (!scope || scope.size === 0);
 
@@ -1235,10 +1293,13 @@ function WorkdayChart({table, fields}) {
         // up as separate roots; picking the largest then lands on one report's
         // branch, or on whichever name sorts first. Their own card is the right
         // place to open.
-        const mine = nodeForViewer(nodeMap, viewerEmail);
+        // A business partner reads someone else's organisation, so there is no
+        // "my card" to open on; the largest root is the top of what they were
+        // given.
+        const mine = isBP ? null : nodeForViewer(nodeMap, viewerEmail);
         if (mine) return mine.id;
         return [...rootIds].sort((a, b) => (totals[b] || 0) - (totals[a] || 0))[0];
-    }, [rootIds, totals, nodeMap, viewerEmail]);
+    }, [rootIds, totals, nodeMap, viewerEmail, isBP]);
 
     const focusId = (focusIdState && nodeMap[focusIdState]) ? focusIdState : defaultFocusId;
     const focus = focusId ? nodeMap[focusId] : null;
@@ -1581,7 +1642,12 @@ function OrgChartShell({table}) {
     const records = useRecords(table);
     const session = useSession();
     const viewerEmail = normName(session && session.currentUser ? session.currentUser.email : '');
+    const viewerName = normName(session && session.currentUser ? session.currentUser.name : '');
     const [picked, setPicked] = useState(null);
+
+    const {customPropertyValueByKey} = useCustomProperties(getCustomProperties);
+    const isBP = customPropertyValueByKey?.audience === AUDIENCE.BP;
+    const charts = isBP ? BP_CHARTS : CHARTS;
 
     const adminSet = useMemo(
         () => new Set((COMMON.adminEmails || []).map(normName)),
@@ -1589,14 +1655,26 @@ function OrgChartShell({table}) {
     );
     const isAdmin = adminSet.has(viewerEmail);
 
+    // A business partner manages nobody, so "do you have direct reports" would
+    // hide both tabs. For them the question is whether the permission tag puts
+    // any rows in their scope.
+    const audienceOf = nodeMap => (isBP
+        ? Object.values(nodeMap).filter(n => n.visibleLeaders.includes(viewerEmail)
+            || (viewerName && n.visibleLeaders.includes(viewerName))).length
+        : null);
+
     const current = useMemo(() => {
-        const {nodeMap} = buildOrg(records || [], resolveFields(table, CHARTS.current));
-        return viewerStatus(nodeMap, (records || []).length, viewerEmail);
-    }, [records, table, viewerEmail]);
+        const {nodeMap} = buildOrg(records || [], resolveFields(table, charts.current));
+        const st = viewerStatus(nodeMap, (records || []).length, viewerEmail);
+        return isBP ? {...st, found: true, directs: audienceOf(nodeMap)} : st;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [records, table, viewerEmail, viewerName, isBP, charts]);
     const future = useMemo(() => {
-        const {nodeMap} = buildOrg(records || [], resolveFields(table, CHARTS.future));
-        return viewerStatus(nodeMap, (records || []).length, viewerEmail);
-    }, [records, table, viewerEmail]);
+        const {nodeMap} = buildOrg(records || [], resolveFields(table, charts.future));
+        const st = viewerStatus(nodeMap, (records || []).length, viewerEmail);
+        return isBP ? {...st, found: true, directs: audienceOf(nodeMap)} : st;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [records, table, viewerEmail, viewerName, isBP, charts]);
 
     // An admin is not scoped to a branch, so the manager test does not apply to
     // them — they get both charts.
@@ -1684,14 +1762,15 @@ function OrgChartShell({table}) {
                             className={`chart-tab${view === k ? ' active' : ''}`}
                             onClick={() => setPicked(k)}
                         >
-                            {CHARTS[k].label}
+                            {charts[k].label}
                         </button>
                     ))}
                 </div>
             )}
             {/* `key` remounts the chart on a tab change so no filter, focus or
                 zoom carries over from the other organisation. */}
-            <WorkdayChart key={view} table={table} fields={CHARTS[view]} />
+            <WorkdayChart key={`${view}-${isBP ? 'bp' : 'mgr'}`} table={table}
+                fields={charts[view]} viewerName={viewerName} isBP={isBP} />
         </div>
     );
 }

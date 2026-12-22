@@ -38,6 +38,7 @@ for (const key of ['current','future']) {
 
   const leaders=new Map();
   for(const n of Object.values(full)) for(const e of n.visibleLeaders||[]) {
+    if(!e.includes('@')) continue;          // the list carries names too
     if(!leaders.has(e)) leaders.set(e,0); leaders.set(e,leaders.get(e)+1);
   }
   console.log(`\n═══ ${key.toUpperCase()} — ${leaders.size} leaders, ${Object.keys(full).length} nodes ═══`);
@@ -56,6 +57,34 @@ for (const key of ['current','future']) {
     if(vs.found) check(`${key}/${email} directs match`, vs.directs===(own?own.childIds.length:-1),
                        `viewerStatus ${vs.directs} vs node ${own?own.childIds.length:'-'}`);
     console.log(`${email.slice(0,34).padEnd(34)}${String(tagged).padStart(7)}${String(vs.directs).padStart(7)}${String(shown??'-').padStart(7)}${String(raw??'-').padStart(6)}  ${ok}`);
+  }
+}
+
+// ── Business partners ───────────────────────────────────────────────────────
+// A BP is scoped by the permission tag's access list rather than by a leader
+// chain, matched on name or address, and is not in their own population.
+const BP_FIELD='Access to data (from Permission Tagging)';
+for (const key of ['current','future']) {
+  const fields={...H.CHARTS[key], visibleLeadersField:BP_FIELD, visibleLeaderEmailsField:null};
+  const cfg=H.resolveFields(table,fields);
+  const {nodeMap:full}=H.buildOrg(records,cfg);
+  const bps=new Map();
+  for(const n of Object.values(full)) for(const p of n.visibleLeaders||[]) {
+    bps.set(p,(bps.get(p)||0)+1);
+  }
+  console.log(`\n═══ ${key.toUpperCase()} · business partners ═══`);
+  for (const [who,count] of [...bps].sort((a,b)=>b[1]-a[1])) {
+    const s=new Set();
+    for(const n of Object.values(full)) if((n.visibleLeaders||[]).includes(who)) s.add(n.id);
+    const m={}; for(const id of s){const n=full[id];
+      m[id]={...n,parentId:(n.parentId&&s.has(n.parentId))?n.parentId:null,
+             childIds:n.childIds.filter(c=>s.has(c))};}
+    const {rootIds,totals}=H.deriveRootsTotals(m);
+    const top=[...rootIds].sort((a,b)=>(totals[b]||0)-(totals[a]||0))[0];
+    const reach=rootIds.reduce((t,r)=>t+1+(totals[r]||0),0);
+    check(`bp/${key}/${who} sees every tagged row`, reach===s.size, `${reach} vs ${s.size}`);
+    check(`bp/${key}/${who} has a chart`, s.size>0 && !!top);
+    console.log(`  ${who.slice(0,32).padEnd(32)} scope ${String(s.size).padStart(3)} · roots ${String(rootIds.length).padStart(2)} · opens on ${top?m[top].displayName.slice(0,24):'-'}`);
   }
 }
 console.log(`\n${fail} failed, ${pass} passed`);

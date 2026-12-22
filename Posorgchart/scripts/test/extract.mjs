@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const src = readFileSync(join(here, '../../frontend/index.js'), 'utf8');
 const NAMES = ['readText','incumbentName','normName','normId','normCode',
-  'readCollaboratorEmails','readEmailList','emailsOf','findFieldByName',
+  'readPeople','readEmailList','emailsOf','findFieldByName',
   'extractParentRef','resolveFields','buildOrg','deriveRootsTotals',
   'ancestorChain','nodeForViewer','viewerStatus'];
 const out = [

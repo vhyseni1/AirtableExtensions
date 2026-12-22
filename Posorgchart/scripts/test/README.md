@@ -19,6 +19,10 @@ changing any of them:
 
 Point `CSV` in `managers.test.mjs` at a fresh export when the data changes.
 
+It also covers the **business partner** audience: scope driven by the
+permission tag's access list rather than a leader chain, matched on name or
+address, with the BP outside their own population.
+
 Three failures this caught, each of which rendered a plausible-looking chart:
 a walk that aborted at its own root so no subtree was ever added; a viewer
 lookup that landed on a duplicate stub row with no reports; and tab gating that
