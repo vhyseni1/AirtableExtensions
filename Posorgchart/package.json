@@ -1,6 +1,7 @@
 {
     "scripts": {
-        "lint": "eslint frontend"
+        "lint": "eslint frontend",
+        "test": "node scripts/test/extract.mjs && node scripts/test/managers.test.mjs"
     },
     "dependencies": {
         "@airtable/blocks": "interface-alpha",

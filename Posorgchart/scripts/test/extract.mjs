@@ -1,0 +1,23 @@
+// Pull the functions under test out of frontend/index.js by name, so the suite
+// exercises the shipped code instead of a copy that can drift from it.
+import {readFileSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const here = dirname(fileURLToPath(import.meta.url));
+const src = readFileSync(join(here, '../../frontend/index.js'), 'utf8');
+const NAMES = ['readText','incumbentName','normName','normId','normCode',
+  'readCollaboratorEmails','readEmailList','emailsOf','findFieldByName',
+  'extractParentRef','resolveFields','buildOrg','deriveRootsTotals',
+  'ancestorChain','nodeForViewer','viewerStatus'];
+const out = [
+  "const VACANT_LABEL = 'Vacant position';",
+  "const colorUtils = {getHexForColor: () => '#888', shouldUseLightTextOnColor: () => true};",
+];
+for (const n of NAMES) {
+  const i = src.indexOf(`function ${n}(`);
+  if (i < 0) throw new Error(`function ${n} not found in frontend/index.js`);
+  out.push(src.slice(i, src.indexOf('\n}\n', i) + 3));
+}
+out.push('export {buildOrg, deriveRootsTotals, viewerStatus, findFieldByName, resolveFields, nodeForViewer};');
+writeFileSync(join(here, 'ext.mjs'), out.join('\n'));
+console.log(`extracted ${NAMES.length} functions`);

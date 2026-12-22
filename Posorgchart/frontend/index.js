@@ -116,7 +116,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-16d';
+const BUILD = 'build 2026-12-22a';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -259,6 +259,34 @@ function extractParentRef(record, parentField) {
 }
 
 // ─── Org model ────────────────────────────────────────────────────────────────
+
+// Resolve a chart's configured names against the live table. Shared, so the
+// shell and the chart can never resolve them differently.
+function resolveFields(table, fields) {
+        const nameField = fields.primaryNameSource && fields.primaryNameSource !== 'name'
+            ? findFieldByName(table, fields.primaryNameSource)
+            : null;
+        const parentField = fields.parentLinkField
+            ? findFieldByName(table, fields.parentLinkField)
+            : (table.fields.find(f => f.type === 'multipleRecordLinks') || null);
+        const departmentField = findFieldByName(table, fields.departmentField);
+        return {
+            nameField,
+            jobTitleField: findFieldByName(table, fields.jobTitleField),
+            departmentField,
+            statusField: findFieldByName(table, fields.statusField),
+            parentField,
+            employeeIdField: findFieldByName(table, fields.employeeIdField),
+            managerIdField: findFieldByName(table, fields.managerIdField),
+            // Org filter field, falling back to the department/supervisory org.
+            orgFilterField: findFieldByName(table, fields.orgFilterField) || departmentField,
+            leaderEmailField: findFieldByName(table, fields.leaderEmailField),
+            shortCodeField: findFieldByName(table, fields.shortCodeField),
+            visibleLeadersField: findFieldByName(table, fields.visibleLeadersField),
+            visibleLeaderEmailsField: findFieldByName(table, fields.visibleLeaderEmailsField),
+            employeeDecisionField: findFieldByName(table, fields.employeeDecisionField),
+        };
+}
 
 function buildOrg(records, cfg) {
     const {parentField, nameField, jobTitleField, departmentField, statusField,
@@ -994,34 +1022,9 @@ function WorkdayChart({table, fields}) {
     const [showDecision, setShowDecision] = useState(true);
     const boardRef = useRef(null);
 
-    const cfg = useMemo(() => {
-        const nameField = fields.primaryNameSource && fields.primaryNameSource !== 'name'
-            ? findFieldByName(table, fields.primaryNameSource)
-            : null;
-        const parentField = fields.parentLinkField
-            ? findFieldByName(table, fields.parentLinkField)
-            : (table.fields.find(f => f.type === 'multipleRecordLinks') || null);
-        const departmentField = findFieldByName(table, fields.departmentField);
-        return {
-            nameField,
-            jobTitleField: findFieldByName(table, fields.jobTitleField),
-            departmentField,
-            statusField: findFieldByName(table, fields.statusField),
-            parentField,
-            employeeIdField: findFieldByName(table, fields.employeeIdField),
-            managerIdField: findFieldByName(table, fields.managerIdField),
-            // Org filter field, falling back to the department/supervisory org.
-            orgFilterField: findFieldByName(table, fields.orgFilterField) || departmentField,
-            leaderEmailField: findFieldByName(table, fields.leaderEmailField),
-            shortCodeField: findFieldByName(table, fields.shortCodeField),
-            visibleLeadersField: findFieldByName(table, fields.visibleLeadersField),
-            visibleLeaderEmailsField: findFieldByName(table, fields.visibleLeaderEmailsField),
-            employeeDecisionField: findFieldByName(table, fields.employeeDecisionField),
-        };
-        // `fields` switches when the viewer moves between the current and the
-        // future chart, so the config must re-resolve with it — otherwise the
-        // second tab renders the first tab's fields.
-    }, [table, fields]);
+    const cfg = useMemo(() => resolveFields(table, fields),
+        // `fields` switches with the tab, so the config must re-resolve with it.
+        [table, fields]);
     const cfgKey = Object.values(cfg).map(f => (f ? f.id : '∅')).join('|');
 
     const {nodeMap: fullNodeMap} = useMemo(
@@ -1052,6 +1055,28 @@ function WorkdayChart({table, fields}) {
             for (const n of Object.values(fullNodeMap)) {
                 if (n.visibleLeaders && n.visibleLeaders.includes(viewerEmail)) s.add(n.id);
             }
+            // Whatever the access field says, a manager sees the people who
+            // report to them. Two leaders in the live base are tagged on a
+            // single row while the manager field gives them three and five
+            // reports; without this they get a tab and an all-but-empty chart.
+            // This only ever shows rows Airtable already handed us — the access
+            // field is for enforcement, and enforcement happens upstream.
+            const me = nodeForViewer(fullNodeMap, viewerEmail);
+            if (me) {
+                // `seen` is separate from `s` on purpose. Guarding the walk on
+                // `s` aborts at the root whenever the viewer's own row is
+                // already in scope — which is the normal case — and the subtree
+                // below it never gets added at all.
+                const seen = new Set();
+                const walk = id => {
+                    if (!id || seen.has(id)) return;
+                    seen.add(id);
+                    s.add(id);
+                    const n = fullNodeMap[id];
+                    if (n) n.childIds.forEach(walk);
+                };
+                walk(me.id);
+            }
             if (s.size > 0) {
                 // Roche's access script puts the leader in their OWN list, so the
                 // scoped set normally already contains the leader's seat and is
@@ -1062,8 +1087,8 @@ function WorkdayChart({table, fields}) {
                 // appears as the top box rather than the chart starting at their
                 // reports. Doing it unconditionally would show the viewer their own
                 // manager, one level higher than they should see.
-                const selfInScope = Object.values(fullNodeMap)
-                    .some(n => s.has(n.id) && n.emails.includes(viewerEmail));
+                const selfNode = nodeForViewer(fullNodeMap, viewerEmail);
+                const selfInScope = !!selfNode && s.has(selfNode.id);
                 if (!selfInScope) {
                     const parents = new Set();
                     for (const id of s) {
@@ -1083,7 +1108,7 @@ function WorkdayChart({table, fields}) {
         //    everyone beneath it. Enforcement is the native Airtable filter's
         //    job; failing closed here only hides a chart the person is
         //    entitled to see.
-        const own = Object.values(fullNodeMap).find(n => n.emails.includes(viewerEmail));
+        const own = nodeForViewer(fullNodeMap, viewerEmail);
         if (own) {
             const s = new Set();
             const walk = id => {
@@ -1210,7 +1235,7 @@ function WorkdayChart({table, fields}) {
         // up as separate roots; picking the largest then lands on one report's
         // branch, or on whichever name sorts first. Their own card is the right
         // place to open.
-        const mine = Object.values(nodeMap).find(n => n.emails.includes(viewerEmail));
+        const mine = nodeForViewer(nodeMap, viewerEmail);
         if (mine) return mine.id;
         return [...rootIds].sort((a, b) => (totals[b] || 0) - (totals[a] || 0))[0];
     }, [rootIds, totals, nodeMap, viewerEmail]);
@@ -1502,6 +1527,26 @@ function WorkdayChart({table, fields}) {
 
 // ─── App ────────────────────────────────────────────────────────────────────
 
+// The viewer's node, when more than one row carries their address.
+//
+// One seat in the live base appears twice: a bare stub and the real position.
+// Both carry the same email, and the reports hang off the real one, so taking
+// whichever comes first can land on the stub — which reports no team, hides the
+// tab, and roots the chart on an empty card. Prefer the row the hierarchy
+// actually uses.
+function nodeForViewer(nodeMap, viewerEmail) {
+    if (!viewerEmail) return null;
+    const hits = Object.values(nodeMap).filter(n => n.emails.includes(viewerEmail));
+    if (hits.length <= 1) return hits[0] || null;
+    return hits.slice(1).reduce((best, n) => {
+        if (n.childIds.length !== best.childIds.length) {
+            return n.childIds.length > best.childIds.length ? n : best;
+        }
+        if (!!n.parentId !== !!best.parentId) return n.parentId ? n : best;
+        return best;
+    }, hits[0]);
+}
+
 // Is the signed-in person a manager in this state, and are they in the data at
 // all? Deliberately derived from the same two fields that draw the chart, so it
 // can never disagree with what the chart shows.
@@ -1510,28 +1555,17 @@ function WorkdayChart({table, fields}) {
 // three cases distinguishable: no rows at all means the viewer has not been
 // provisioned, their own row alone means they are not a manager in this state,
 // and their row plus reports means they are.
-function viewerStatus(recordsIn, table, fields, viewerEmail) {
-    // useRecords can return null before the records arrive.
-    const records = recordsIn || [];
-    const emailF = findFieldByName(table, fields.leaderEmailField);
-    const idF = findFieldByName(table, fields.employeeIdField);
-    const mgrF = findFieldByName(table, fields.managerIdField);
-    if (!emailF || !idF || !mgrF || !viewerEmail) {
-        return {resolved: false, found: false, directs: 0, anyRows: records.length > 0};
-    }
-    let myId = '';
-    for (const r of records) {
-        if (emailsOf(r, emailF).includes(viewerEmail)) {
-            myId = normId(readText(r, idF));
-            break;
-        }
-    }
-    if (!myId) return {resolved: true, found: false, directs: 0, anyRows: records.length > 0};
-    let directs = 0;
-    for (const r of records) {
-        if (normId(readText(r, mgrF)) === myId) directs++;
-    }
-    return {resolved: true, found: true, directs, anyRows: records.length > 0};
+// Is the signed-in person a manager in this state, and did any rows arrive?
+//
+// Counted off the BUILT TREE, not by re-matching manager ids. The tree resolves
+// a parent by manager id first, then the link field, then a name match, so
+// counting ids alone disagreed with it: a manager whose reports link by name
+// was told they had none while their chart showed a full team. One source.
+function viewerStatus(nodeMap, recordCount, viewerEmail) {
+    if (!viewerEmail) return {resolved: false, found: false, directs: 0, anyRows: recordCount > 0};
+    const own = nodeForViewer(nodeMap, viewerEmail);
+    if (!own) return {resolved: true, found: false, directs: 0, anyRows: recordCount > 0};
+    return {resolved: true, found: true, directs: own.childIds.length, anyRows: recordCount > 0};
 }
 
 function Shell({children}) {
@@ -1555,14 +1589,14 @@ function OrgChartShell({table}) {
     );
     const isAdmin = adminSet.has(viewerEmail);
 
-    const current = useMemo(
-        () => viewerStatus(records, table, CHARTS.current, viewerEmail),
-        [records, table, viewerEmail],
-    );
-    const future = useMemo(
-        () => viewerStatus(records, table, CHARTS.future, viewerEmail),
-        [records, table, viewerEmail],
-    );
+    const current = useMemo(() => {
+        const {nodeMap} = buildOrg(records || [], resolveFields(table, CHARTS.current));
+        return viewerStatus(nodeMap, (records || []).length, viewerEmail);
+    }, [records, table, viewerEmail]);
+    const future = useMemo(() => {
+        const {nodeMap} = buildOrg(records || [], resolveFields(table, CHARTS.future));
+        return viewerStatus(nodeMap, (records || []).length, viewerEmail);
+    }, [records, table, viewerEmail]);
 
     // An admin is not scoped to a branch, so the manager test does not apply to
     // them — they get both charts.
