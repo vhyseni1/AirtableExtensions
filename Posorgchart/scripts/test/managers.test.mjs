@@ -1,5 +1,18 @@
 import * as H from './harness.mjs';
-const CSV='/root/.claude/uploads/02000d6c-8025-5d84-8183-5c0027bd6ebb/6970e57a-0._Employee_and_Position_Master_List-All_Records_2.csv';
+// Point this at a CSV export of the table: pass a path, set ORGCHART_CSV, or
+// drop the file in scripts/test/ as data.csv.
+import {existsSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const HERE = dirname(fileURLToPath(import.meta.url));
+const CSV = process.argv[2] || process.env.ORGCHART_CSV || join(HERE, 'data.csv');
+if (!existsSync(CSV)) {
+    console.error(`No CSV at ${CSV}\n` +
+        `Export "0. Employee and Position Master List" and either save it as\n` +
+        `  scripts/test/data.csv\n` +
+        `or run:  npm test -- "C:\\path\\to\\export.csv"`);
+    process.exit(1);
+}
 const {table,records,objs}=H.load(CSV);
 
 // The scope + prune the component performs, transcribed from WorkdayChart.

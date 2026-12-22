@@ -14,10 +14,15 @@ The functions are extracted from `frontend/index.js` by name rather than
 re-implemented, so the harness tests the shipped code. Re-extract after
 changing any of them:
 
-    node scripts/test/extract.mjs            # refresh ext.mjs from frontend/index.js
-    node scripts/test/managers.test.mjs      # run the suite
+    npm test                                 # extract, then run the suite
+    npm test -- "C:\path\to\export.csv"      # against a specific export
 
-Point `CSV` in `managers.test.mjs` at a fresh export when the data changes.
+It needs a CSV export of the table. Save it as `scripts/test/data.csv`
+(gitignored), set `ORGCHART_CSV`, or pass the path as above.
+
+Run it against a fresh export whenever the data changes — it reports any
+leader whose chart stops reconciling, including manager ids that point at no
+position.
 
 It also covers the **business partner** audience: scope driven by the
 permission tag's access list rather than a leader chain, matched on name or

@@ -5,3 +5,4 @@
 
 # Rebuilt from frontend/index.js by scripts/test/extract.mjs on every run.
 /scripts/test/ext.mjs
+/scripts/test/data.csv
