@@ -1,4 +1,7 @@
 /node_modules
 /.airtableblocksrc.json
 /build
-/.tmp/scripts/test/ext.mjs
+/.tmp
+
+# Rebuilt from frontend/index.js by scripts/test/extract.mjs on every run.
+/scripts/test/ext.mjs
