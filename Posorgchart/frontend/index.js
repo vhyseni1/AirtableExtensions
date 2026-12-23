@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-22e';
+const BUILD = 'build 2026-12-23b';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1772,10 +1772,47 @@ function OrgChartShell({table}) {
     // rows at all, rows but no row of the viewer's own, or a field name that
     // did not resolve. Say which, and say which build said it, so the next
     // report is one line instead of a round trip.
-    const diagnostic = `${BUILD} · rows ${(records || []).length}` +
-        ` · email field ${current.resolved ? 'resolved' : 'NOT RESOLVED'}` +
-        ` · your row ${current.found || future.found ? 'found' : 'not found'}` +
-        ` · reports now ${current.directs}, future ${future.directs}`;
+    //
+    // A business partner's numbers are NOT reports — `directs` holds how many
+    // rows tag them in the access field. Printing "reports now 0" at someone
+    // who manages nobody by definition reads as "you manage nobody", and sends
+    // them to the reporting lines when the answer is in the tagging. Say which
+    // audience this element is set to, and for a BP say whether the access
+    // field resolved and whether it holds anything for ANYONE: that separates
+    // a field that is not exposed, a field that was emptied, and a person who
+    // is simply not on it.
+    const bpAccess = useMemo(() => {
+        if (!isBP) return null;
+        const cfgNow = resolveFields(table, charts.current);
+        const {nodeMap} = buildOrg(records || [], cfgNow);
+        // A lookup of a collaborator field flattens to NAMES — no address
+        // survives it. So a BP is matched on their Airtable display name
+        // alone, and a name that differs by a word matches nothing while
+        // looking perfectly correct in the base. Print both sides.
+        const listed = new Set();
+        Object.values(nodeMap).forEach(n =>
+            (n.visibleLeaders || []).forEach(v => listed.add(v)));
+        return {
+            name: charts.current.visibleLeadersField,
+            resolved: !!cfgNow.visibleLeadersField,
+            rowsTaggingAnyone: Object.values(nodeMap)
+                .filter(n => (n.visibleLeaders || []).length).length,
+            listed: [...listed].sort(),
+        };
+    }, [records, table, isBP, charts]);
+
+    const diagnostic = isBP
+        ? `${BUILD} · audience BP · rows ${(records || []).length}` +
+            ` · access field ${bpAccess.resolved ? 'resolved' : 'NOT RESOLVED'}` +
+            ` · rows tagging anyone ${bpAccess.rowsTaggingAnyone}` +
+            ` · rows tagging you ${current.directs} now, ${future.directs} future` +
+            ` · you are "${viewerName || '(no name)'}" <${viewerEmail || 'no email'}>` +
+            ` · field lists ${bpAccess.listed.length
+                ? bpAccess.listed.map(v => `"${v}"`).join(', ') : '(nobody)'}`
+        : `${BUILD} · audience manager · rows ${(records || []).length}` +
+            ` · email field ${current.resolved ? 'resolved' : 'NOT RESOLVED'}` +
+            ` · your row ${current.found || future.found ? 'found' : 'not found'}` +
+            ` · reports now ${current.directs}, future ${future.directs}`;
 
     if (!viewerEmail) {
         return (
@@ -1810,8 +1847,18 @@ function OrgChartShell({table}) {
         return (
             <Shell>
                 <div className="empty-state">
-                    {/* PLACEHOLDER — awaiting agreed wording from HR. */}
-                    There is no org chart to show for your account.
+                    {isBP
+                        ? <>No organisation is shared with you. Your name is not
+                            listed in <code>{bpAccess.name}</code> on any position
+                            {bpAccess.rowsTaggingAnyone === 0
+                                ? <>, and that field is empty for everyone — so this
+                                    is a set-up issue, not something about your
+                                    access. Please contact the project team.</>
+                                : <>, although {bpAccess.rowsTaggingAnyone} positions
+                                    are shared with someone. Ask the project team to
+                                    add you.</>}</>
+                        /* PLACEHOLDER — awaiting agreed wording from HR. */
+                        : <>There is no org chart to show for your account.</>}
                     <div className="empty-diag">{diagnostic}</div>
                 </div>
             </Shell>
