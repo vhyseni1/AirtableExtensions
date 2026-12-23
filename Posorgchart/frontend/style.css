@@ -913,3 +913,8 @@
     .issue-group { padding: 15px 14px; }
     .issue-table th:nth-child(2), .issue-table td:nth-child(2) { display: none; }
 }
+.issues-caveat {
+    margin: 12px 0 0; padding: 9px 13px; max-width: 76ch;
+    background: #f1f5f9; border-left: 3px solid #cbd5e1; border-radius: 0 5px 5px 0;
+    color: #556070; font-size: 12.5px; line-height: 1.55;
+}

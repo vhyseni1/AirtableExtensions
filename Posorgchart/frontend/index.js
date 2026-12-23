@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-23f';
+const BUILD = 'build 2026-12-23g';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1866,6 +1866,16 @@ function IssuesView({table, records}) {
                         : <>{issues.length} {issues.length === 1 ? 'position needs' : 'positions need'} a
                             decision. Nothing is broken.</>}
                     {' '}Select any row to open it in Airtable.
+                </p>
+                {/* An interface extension only ever sees the rows the element's
+                    filter hands it, so "the manager is not in the data" can mean
+                    "not in YOUR data". Nothing here can tell the two apart — the
+                    rows simply never arrive — so say it rather than let someone
+                    raise a correction for a row that is perfectly fine. */}
+                <p className="issues-caveat">
+                    This covers the {total} positions shared with you. A position
+                    that reports to someone outside your access will appear below as
+                    a missing manager, even where the data is correct.
                 </p>
             </div>
             {['break', 'decision'].map(sev => {
