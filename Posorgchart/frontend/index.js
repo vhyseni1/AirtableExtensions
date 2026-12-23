@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-23d';
+const BUILD = 'build 2026-12-23f';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1715,48 +1715,61 @@ function Shell({children}) {
     );
 }
 
-// ─── Data quality ────────────────────────────────────────────────────────────
+// ─── Org structure issues ────────────────────────────────────────────────────
 //
-// Every class below renders as a perfectly ordinary-looking box. A detached
-// row and the chief executive both draw with no line going up; a duplicate
-// position id draws as one person whose reports have quietly been split
-// between two rows. That is the whole reason for listing them: the chart
-// cannot show these, by construction, because what is wrong with them is the
-// absence of something.
-//
-// "Unplaced" deliberately excludes a root that HAS reports — an organisation
-// is supposed to have exactly one of those.
+// Written for the person who has to act on it, not the person who wrote the
+// detector. Every class below draws as a perfectly ordinary box — a broken
+// reporting line and the chief executive both appear with no line going up —
+// so the list says what it means for the organisation and who can fix it.
 const ISSUE_KINDS = {
     detached: {
-        label: 'Detached position',
-        blurb: 'Names a manager, but no position in the data has that id. The ' +
-            'relationship exists in Workday and was lost on the way here, so the ' +
-            'row floats to the top of the chart as though it were the top of the ' +
-            'organisation.',
+        label: 'Manager is missing from the data',
+        severity: 'break',
+        meaning: 'This position names a manager who is not in the data, so the ' +
+            'reporting line cannot be drawn. The position and everyone beneath it ' +
+            'appear at the very top of the chart, as though they were the most ' +
+            'senior team in the organisation.',
+        action: 'Ask the project team to check who this position reports to.',
     },
     selfManaged: {
-        label: 'Reports to itself',
-        blurb: 'The manager is the position itself. A loop, so nothing below it ' +
-            'can be placed.',
+        label: 'Position reports to itself',
+        severity: 'break',
+        meaning: 'The manager of this position is the position itself. Nothing ' +
+            'beneath it can be placed on the chart.',
+        action: 'Ask the project team to set the correct manager.',
     },
     duplicateId: {
-        label: 'Duplicate position id',
-        blurb: 'More than one row shares a position id. Reports are split between ' +
-            'the copies, so counts are understated and one copy usually appears ' +
-            'empty.',
+        label: 'The same position appears twice',
+        severity: 'break',
+        meaning: 'Two rows share one position ID. The team is split between the ' +
+            'two copies, so the headcount shown is lower than it really is and one ' +
+            'copy usually looks empty.',
+        action: 'Ask the project team to merge or remove the duplicate.',
     },
     noId: {
-        label: 'No position id',
-        blurb: 'Nothing to join on, so the row can neither have a manager nor be ' +
-            'one. It cannot appear in the chart at all.',
+        label: 'Position has no ID',
+        severity: 'break',
+        meaning: 'Without an ID this position cannot be linked to a manager or to ' +
+            'anyone reporting to it, so it does not appear on the chart at all.',
+        action: 'Ask the project team to add the position ID.',
     },
     unplaced: {
-        label: 'Unplaced position',
-        blurb: 'No manager, no supervisory organisation and nobody reporting to ' +
-            'it. Not broken — never placed. Usually a vacant seat awaiting a ' +
-            'decision.',
+        label: 'Not yet attached to the organisation',
+        severity: 'decision',
+        meaning: 'No manager, no organisation and nobody reporting to it. Nothing ' +
+            'is broken — this position has simply not been placed yet, which is ' +
+            'normal for a new or vacant seat.',
+        action: 'Confirm where this position should sit, or whether it belongs in ' +
+            'scope at all.',
     },
 };
+
+const SEVERITY = {
+    break: {title: 'Needs fixing', note: 'These stop the chart showing the organisation correctly.'},
+    decision: {title: 'Needs a decision', note: 'Nothing is broken — someone needs to say where these belong.'},
+};
+
+const WHERE = {current: 'Current org', future: 'Future org', both: 'Both'};
 
 function findIssues(records, cfgCurrent, cfgFuture) {
     const out = [];
@@ -1767,31 +1780,44 @@ function findIssues(records, cfgCurrent, cfgFuture) {
         if (id) counts.set(id, (counts.get(id) || 0) + 1);
     });
     const known = new Set(counts.keys());
+    const seenDup = new Map();
 
     (records || []).forEach(r => {
         const id = idOf(r);
-        const name = readText(r, cfgCurrent.nameField) || '(vacant)';
+        // A vacant seat has no name, so several land in the list as identical
+        // rows that can only be told apart by opening each one. Fall back to
+        // the job title, which is what the seat actually is.
+        const name = readText(r, cfgCurrent.nameField)
+            || readText(r, cfgFuture.jobTitleField)
+            || readText(r, cfgCurrent.jobTitleField)
+            || 'Vacant position';
         const push = (kind, state, detail) =>
             out.push({kind, state, detail, record: r, name, id: id || '—'});
 
-        if (!id) { push('noId', 'both', 'no value in the position id field'); return; }
-        if (counts.get(id) > 1) push('duplicateId', 'both', `${counts.get(id)} rows share id ${id}`);
+        if (!id) { push('noId', 'both', 'No position ID on this row'); return; }
+        if (counts.get(id) > 1) {
+            seenDup.set(id, (seenDup.get(id) || 0) + 1);
+            push('duplicateId', 'both',
+                `Copy ${seenDup.get(id)} of ${counts.get(id)} sharing ID ${id}`);
+        }
 
         [['current', cfgCurrent], ['future', cfgFuture]].forEach(([state, cfg]) => {
             const mgr = normId(readText(r, cfg.managerIdField));
-            if (mgr && mgr === id) { push('selfManaged', state, `manager id ${mgr} is its own position`); return; }
-            if (mgr && !known.has(mgr)) { push('detached', state, `manager id ${mgr} matches no position`); return; }
+            if (mgr && mgr === id) { push('selfManaged', state, 'Its own manager'); return; }
+            if (mgr && !known.has(mgr)) {
+                push('detached', state, `Reports to position ${mgr}, which is not in the data`);
+                return;
+            }
             if (!mgr) {
                 const hasOrg = !!readText(r, cfg.departmentField).trim();
-                // Reports in EITHER state, not just this one. The chief
-                // executive has no manager and no organisation by definition,
-                // and when the row below him happens to be detached he has no
-                // current reports either — which flagged the top of the
-                // organisation as floating. Someone the future org still
-                // reports to was never unplaced.
+                // Reports in EITHER state, not just this one. The chief executive
+                // has no manager and no organisation by definition, and when the
+                // row below him happens to be broken he has no current reports
+                // either — which flagged the top of the organisation as floating.
+                // Someone the future org still reports to was never unplaced.
                 const hasReports = [cfgCurrent, cfgFuture].some(c =>
                     (records || []).some(o => normId(readText(o, c.managerIdField)) === id));
-                if (!hasOrg && !hasReports) push('unplaced', state, 'no manager, no organisation, no reports');
+                if (!hasOrg && !hasReports) push('unplaced', state, 'No manager and no organisation');
             }
         });
     });
@@ -1811,46 +1837,79 @@ function IssuesView({table, records}) {
         return g;
     }, [issues]);
 
-    const order = Object.keys(ISSUE_KINDS).filter(k => grouped[k]);
+    const total = (records || []).length;
+    const kinds = Object.keys(ISSUE_KINDS).filter(k => grouped[k]);
+    const breaks = issues.filter(i => ISSUE_KINDS[i.kind].severity === 'break').length;
+
+    if (issues.length === 0) {
+        return (
+            <div className="issues-wrap">
+                <div className="issues-clear">
+                    <div className="issues-tick">✓</div>
+                    <h2>Nothing to look at</h2>
+                    <p>All {total} positions are correctly connected in both organisations.</p>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="issues-wrap">
             <div className="issues-head">
-                <h2>Data quality</h2>
+                <h2>Org structure issues</h2>
                 <p>
-                    {issues.length === 0
-                        ? `No issues found across ${(records || []).length} positions.`
-                        : `${issues.length} ${issues.length === 1 ? 'issue' : 'issues'} across ` +
-                          `${(records || []).length} positions. Select a row to open the record.`}
+                    {breaks > 0
+                        ? <>{breaks} of the {total} positions {breaks === 1 ? 'is' : 'are'} not
+                            showing correctly on the chart{issues.length > breaks
+                                ? <>, and {issues.length - breaks} {issues.length - breaks === 1
+                                    ? 'needs a decision' : 'need a decision'}</> : ''}.</>
+                        : <>{issues.length} {issues.length === 1 ? 'position needs' : 'positions need'} a
+                            decision. Nothing is broken.</>}
+                    {' '}Select any row to open it in Airtable.
                 </p>
             </div>
-            {order.map(kind => (
-                <section className="issue-group" key={kind}>
-                    <h3>
-                        {ISSUE_KINDS[kind].label}
-                        <span className="issue-count">{grouped[kind].length}</span>
-                    </h3>
-                    <p className="issue-blurb">{ISSUE_KINDS[kind].blurb}</p>
-                    <table className="issue-table">
-                        <thead>
-                            <tr><th>Position</th><th>Id</th><th>Organisation</th><th>What is wrong</th></tr>
-                        </thead>
-                        <tbody>
-                            {grouped[kind].map((i, n) => (
-                                <tr key={`${kind}-${n}`} onClick={() => expandRecord(i.record)}
-                                    title="Open this record in Airtable">
-                                    <td>{i.name}</td>
-                                    <td className="issue-id">{i.id}</td>
-                                    <td>{i.state === 'both'
-                                        ? <span className="issue-state both">both</span>
-                                        : <span className={`issue-state ${i.state}`}>{i.state}</span>}</td>
-                                    <td className="issue-detail">{i.detail}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </section>
-            ))}
+            {['break', 'decision'].map(sev => {
+                const ks = kinds.filter(k => ISSUE_KINDS[k].severity === sev);
+                if (!ks.length) return null;
+                return (
+                    <div className="issue-band" key={sev}>
+                        <div className="issue-band-head">
+                            <span className={`issue-dot ${sev}`} />
+                            <h3>{SEVERITY[sev].title}</h3>
+                            <p>{SEVERITY[sev].note}</p>
+                        </div>
+                        {ks.map(kind => (
+                            <section className="issue-group" key={kind}>
+                                <h4>
+                                    {ISSUE_KINDS[kind].label}
+                                    <span className={`issue-count ${sev}`}>{grouped[kind].length}</span>
+                                </h4>
+                                <p className="issue-blurb">{ISSUE_KINDS[kind].meaning}</p>
+                                <p className="issue-action"><strong>What to do:</strong> {ISSUE_KINDS[kind].action}</p>
+                                <table className="issue-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Position</th><th>ID</th>
+                                            <th>Applies to</th><th>Detail</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {grouped[kind].map((i, n) => (
+                                            <tr key={`${kind}-${n}`} onClick={() => expandRecord(i.record)}
+                                                title="Open this position in Airtable">
+                                                <td>{i.name}</td>
+                                                <td className="issue-id">{i.id}</td>
+                                                <td><span className={`issue-state ${i.state}`}>{WHERE[i.state]}</span></td>
+                                                <td className="issue-detail">{i.detail}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </section>
+                        ))}
+                    </div>
+                );
+            })}
         </div>
     );
 }
@@ -2005,7 +2064,7 @@ function OrgChartShell({table}) {
                             className={`chart-tab${view === k ? ' active' : ''}`}
                             onClick={() => setPicked(k)}
                         >
-                            {k === 'issues' ? 'Data quality' : charts[k].label}
+                            {k === 'issues' ? 'Org structure issues' : charts[k].label}
                         </button>
                     ))}
                 </div>
