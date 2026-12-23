@@ -120,5 +120,30 @@ for (const key of ['current','future']) {
   check('no line comes from the id path once it is empty', byId===0, `byId ${byId}`);
   check('lines are still drawn, by name fallback', edges>0, `${edges} edges`);
 }
+
+// ── Data quality detector ───────────────────────────────────────────────────
+// Each class here renders as an ordinary box, which is the point of listing
+// them: what is wrong is the absence of something, so the chart cannot show it.
+{
+  const c=H.resolveFields(table,H.CHARTS.current), f=H.resolveFields(table,H.CHARTS.future);
+  const issues=H.findIssues(records,c,f);
+  const of=k=>issues.filter(i=>i.kind===k);
+  const named=k=>of(k).map(i=>i.name).sort();
+  check('Karen is detached on current (manager 76543210 matches no position)',
+    of('detached').length===1 && of('detached')[0].state==='current'
+      && of('detached')[0].name.includes('Karen'), JSON.stringify(named('detached')));
+  check('Jamie Lee is flagged as reporting to itself on future',
+    of('selfManaged').length===1 && of('selfManaged')[0].name.includes('Jamie'),
+    JSON.stringify(named('selfManaged')));
+  check('the duplicate position id 29571499 is reported',
+    of('duplicateId').length===2 && of('duplicateId').every(i=>i.id==='29571499'),
+    JSON.stringify(of('duplicateId').map(i=>i.id)));
+  check('rows with no position id are reported', of('noId').length===3, String(of('noId').length));
+  check('a root WITH reports is not called unplaced',
+    !named('unplaced').some(n=>n==='Bob Ross'), JSON.stringify(named('unplaced')));
+  check('every issue carries a record to expand', issues.every(i=>!!i.record));
+  console.log('\ndata quality: '+issues.length+' issues — '+
+    [...new Set(issues.map(i=>i.kind))].sort().join(', '));
+}
 console.log(`\n${fail} failed, ${pass} passed`);
 bad.slice(0,12).forEach(b=>console.log('  FAIL '+b));

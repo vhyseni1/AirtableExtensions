@@ -11,7 +11,7 @@ const src = readFileSync(join(here, '../../frontend/index.js'), 'utf8').replace(
 const NAMES = ['readText','incumbentName','normName','normId','normCode',
   'readPeople','readEmailList','emailsOf','findFieldByName',
   'extractParentRef','resolveFields','buildOrg','deriveRootsTotals',
-  'ancestorChain','nodeForViewer','viewerStatus'];
+  'ancestorChain','nodeForViewer','viewerStatus','findIssues'];
 const out = [
   "const VACANT_LABEL = 'Vacant position';",
   "const colorUtils = {getHexForColor: () => '#888', shouldUseLightTextOnColor: () => true};",
@@ -23,6 +23,6 @@ for (const n of NAMES) {
   if (end < 0) throw new Error(`could not find the end of function ${n}`);
   out.push(src.slice(i, end + 3));
 }
-out.push('export {buildOrg, deriveRootsTotals, viewerStatus, findFieldByName, resolveFields, nodeForViewer};');
+out.push('export {buildOrg, deriveRootsTotals, viewerStatus, findFieldByName, resolveFields, nodeForViewer, findIssues};');
 writeFileSync(join(here, 'ext.mjs'), out.join('\n'));
 console.log(`extracted ${NAMES.length} functions`);

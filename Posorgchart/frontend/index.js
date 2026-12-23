@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-23c';
+const BUILD = 'build 2026-12-23d';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1715,6 +1715,146 @@ function Shell({children}) {
     );
 }
 
+// ─── Data quality ────────────────────────────────────────────────────────────
+//
+// Every class below renders as a perfectly ordinary-looking box. A detached
+// row and the chief executive both draw with no line going up; a duplicate
+// position id draws as one person whose reports have quietly been split
+// between two rows. That is the whole reason for listing them: the chart
+// cannot show these, by construction, because what is wrong with them is the
+// absence of something.
+//
+// "Unplaced" deliberately excludes a root that HAS reports — an organisation
+// is supposed to have exactly one of those.
+const ISSUE_KINDS = {
+    detached: {
+        label: 'Detached position',
+        blurb: 'Names a manager, but no position in the data has that id. The ' +
+            'relationship exists in Workday and was lost on the way here, so the ' +
+            'row floats to the top of the chart as though it were the top of the ' +
+            'organisation.',
+    },
+    selfManaged: {
+        label: 'Reports to itself',
+        blurb: 'The manager is the position itself. A loop, so nothing below it ' +
+            'can be placed.',
+    },
+    duplicateId: {
+        label: 'Duplicate position id',
+        blurb: 'More than one row shares a position id. Reports are split between ' +
+            'the copies, so counts are understated and one copy usually appears ' +
+            'empty.',
+    },
+    noId: {
+        label: 'No position id',
+        blurb: 'Nothing to join on, so the row can neither have a manager nor be ' +
+            'one. It cannot appear in the chart at all.',
+    },
+    unplaced: {
+        label: 'Unplaced position',
+        blurb: 'No manager, no supervisory organisation and nobody reporting to ' +
+            'it. Not broken — never placed. Usually a vacant seat awaiting a ' +
+            'decision.',
+    },
+};
+
+function findIssues(records, cfgCurrent, cfgFuture) {
+    const out = [];
+    const idOf = r => normId(readText(r, cfgCurrent.employeeIdField));
+    const counts = new Map();
+    (records || []).forEach(r => {
+        const id = idOf(r);
+        if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    });
+    const known = new Set(counts.keys());
+
+    (records || []).forEach(r => {
+        const id = idOf(r);
+        const name = readText(r, cfgCurrent.nameField) || '(vacant)';
+        const push = (kind, state, detail) =>
+            out.push({kind, state, detail, record: r, name, id: id || '—'});
+
+        if (!id) { push('noId', 'both', 'no value in the position id field'); return; }
+        if (counts.get(id) > 1) push('duplicateId', 'both', `${counts.get(id)} rows share id ${id}`);
+
+        [['current', cfgCurrent], ['future', cfgFuture]].forEach(([state, cfg]) => {
+            const mgr = normId(readText(r, cfg.managerIdField));
+            if (mgr && mgr === id) { push('selfManaged', state, `manager id ${mgr} is its own position`); return; }
+            if (mgr && !known.has(mgr)) { push('detached', state, `manager id ${mgr} matches no position`); return; }
+            if (!mgr) {
+                const hasOrg = !!readText(r, cfg.departmentField).trim();
+                // Reports in EITHER state, not just this one. The chief
+                // executive has no manager and no organisation by definition,
+                // and when the row below him happens to be detached he has no
+                // current reports either — which flagged the top of the
+                // organisation as floating. Someone the future org still
+                // reports to was never unplaced.
+                const hasReports = [cfgCurrent, cfgFuture].some(c =>
+                    (records || []).some(o => normId(readText(o, c.managerIdField)) === id));
+                if (!hasOrg && !hasReports) push('unplaced', state, 'no manager, no organisation, no reports');
+            }
+        });
+    });
+    return out;
+}
+
+function IssuesView({table, records}) {
+    const cfgCurrent = useMemo(() => resolveFields(table, CHARTS.current), [table]);
+    const cfgFuture = useMemo(() => resolveFields(table, CHARTS.future), [table]);
+    const issues = useMemo(
+        () => findIssues(records, cfgCurrent, cfgFuture),
+        [records, cfgCurrent, cfgFuture],
+    );
+    const grouped = useMemo(() => {
+        const g = {};
+        issues.forEach(i => { (g[i.kind] = g[i.kind] || []).push(i); });
+        return g;
+    }, [issues]);
+
+    const order = Object.keys(ISSUE_KINDS).filter(k => grouped[k]);
+
+    return (
+        <div className="issues-wrap">
+            <div className="issues-head">
+                <h2>Data quality</h2>
+                <p>
+                    {issues.length === 0
+                        ? `No issues found across ${(records || []).length} positions.`
+                        : `${issues.length} ${issues.length === 1 ? 'issue' : 'issues'} across ` +
+                          `${(records || []).length} positions. Select a row to open the record.`}
+                </p>
+            </div>
+            {order.map(kind => (
+                <section className="issue-group" key={kind}>
+                    <h3>
+                        {ISSUE_KINDS[kind].label}
+                        <span className="issue-count">{grouped[kind].length}</span>
+                    </h3>
+                    <p className="issue-blurb">{ISSUE_KINDS[kind].blurb}</p>
+                    <table className="issue-table">
+                        <thead>
+                            <tr><th>Position</th><th>Id</th><th>Organisation</th><th>What is wrong</th></tr>
+                        </thead>
+                        <tbody>
+                            {grouped[kind].map((i, n) => (
+                                <tr key={`${kind}-${n}`} onClick={() => expandRecord(i.record)}
+                                    title="Open this record in Airtable">
+                                    <td>{i.name}</td>
+                                    <td className="issue-id">{i.id}</td>
+                                    <td>{i.state === 'both'
+                                        ? <span className="issue-state both">both</span>
+                                        : <span className={`issue-state ${i.state}`}>{i.state}</span>}</td>
+                                    <td className="issue-detail">{i.detail}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </section>
+            ))}
+        </div>
+    );
+}
+
 function OrgChartShell({table}) {
     const records = useRecords(table);
     const session = useSession();
@@ -1771,7 +1911,7 @@ function OrgChartShell({table}) {
         // "Do you have direct reports" is the right question for a manager and
         // a meaningless one for a BP: they manage nobody and are authorised to
         // read both states. Asking it of them hid both tabs.
-        if (isBP) return ['current', 'future'];
+        if (isBP) return ['current', 'future', 'issues'];
         const a = [];
         if (current.directs > 0) a.push('current');
         if (future.directs > 0) a.push('future');
@@ -1865,15 +2005,17 @@ function OrgChartShell({table}) {
                             className={`chart-tab${view === k ? ' active' : ''}`}
                             onClick={() => setPicked(k)}
                         >
-                            {charts[k].label}
+                            {k === 'issues' ? 'Data quality' : charts[k].label}
                         </button>
                     ))}
                 </div>
             )}
             {/* `key` remounts the chart on a tab change so no filter, focus or
                 zoom carries over from the other organisation. */}
-            <WorkdayChart key={`${view}-${isBP ? 'bp' : 'mgr'}`} table={table}
-                fields={charts[view]} viewerName={viewerName} isBP={isBP} />
+            {view === 'issues'
+                ? <IssuesView table={table} records={records} />
+                : <WorkdayChart key={`${view}-${isBP ? 'bp' : 'mgr'}`} table={table}
+                    fields={charts[view]} viewerName={viewerName} isBP={isBP} />}
         </div>
     );
 }

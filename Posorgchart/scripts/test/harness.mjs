@@ -63,3 +63,5 @@ export function resolve(table,fields){
     employeeDecisionField:g(fields.employeeDecisionField)};
 }
 export {buildOrg, deriveRootsTotals, viewerStatus, findFieldByName, resolveFields, nodeForViewer};
+
+export {findIssues} from './ext.mjs';
