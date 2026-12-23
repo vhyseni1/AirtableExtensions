@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-23g';
+const BUILD = 'build 2026-12-23h';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1729,14 +1729,12 @@ const ISSUE_KINDS = {
             'reporting line cannot be drawn. The position and everyone beneath it ' +
             'appear at the very top of the chart, as though they were the most ' +
             'senior team in the organisation.',
-        action: 'Ask the project team to check who this position reports to.',
     },
     selfManaged: {
         label: 'Position reports to itself',
         severity: 'break',
         meaning: 'The manager of this position is the position itself. Nothing ' +
             'beneath it can be placed on the chart.',
-        action: 'Ask the project team to set the correct manager.',
     },
     duplicateId: {
         label: 'The same position appears twice',
@@ -1744,14 +1742,12 @@ const ISSUE_KINDS = {
         meaning: 'Two rows share one position ID. The team is split between the ' +
             'two copies, so the headcount shown is lower than it really is and one ' +
             'copy usually looks empty.',
-        action: 'Ask the project team to merge or remove the duplicate.',
     },
     noId: {
         label: 'Position has no ID',
         severity: 'break',
         meaning: 'Without an ID this position cannot be linked to a manager or to ' +
             'anyone reporting to it, so it does not appear on the chart at all.',
-        action: 'Ask the project team to add the position ID.',
     },
     unplaced: {
         label: 'Not yet attached to the organisation',
@@ -1759,8 +1755,6 @@ const ISSUE_KINDS = {
         meaning: 'No manager, no organisation and nobody reporting to it. Nothing ' +
             'is broken — this position has simply not been placed yet, which is ' +
             'normal for a new or vacant seat.',
-        action: 'Confirm where this position should sit, or whether it belongs in ' +
-            'scope at all.',
     },
 };
 
@@ -1895,12 +1889,11 @@ function IssuesView({table, records}) {
                                     <span className={`issue-count ${sev}`}>{grouped[kind].length}</span>
                                 </h4>
                                 <p className="issue-blurb">{ISSUE_KINDS[kind].meaning}</p>
-                                <p className="issue-action"><strong>What to do:</strong> {ISSUE_KINDS[kind].action}</p>
                                 <table className="issue-table">
                                     <thead>
                                         <tr>
                                             <th>Position</th><th>ID</th>
-                                            <th>Applies to</th><th>Detail</th>
+                                            <th>Applies to</th><th>Detail</th><th />
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -1911,6 +1904,7 @@ function IssuesView({table, records}) {
                                                 <td className="issue-id">{i.id}</td>
                                                 <td><span className={`issue-state ${i.state}`}>{WHERE[i.state]}</span></td>
                                                 <td className="issue-detail">{i.detail}</td>
+                                                <td className="issue-open">View details</td>
                                             </tr>
                                         ))}
                                     </tbody>
