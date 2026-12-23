@@ -149,7 +149,7 @@ const FIELDS = COMMON;
 
 // Shown on any dead-end screen so a screenshot identifies the deployed build.
 // Bump it when releasing.
-const BUILD = 'build 2026-12-23b';
+const BUILD = 'build 2026-12-23c';
 
 // ─── Field helpers ────────────────────────────────────────────────────────────
 
@@ -1104,6 +1104,15 @@ function WorkdayChart({table, fields, viewerName = '', isBP = false}) {
     // Set of record ids the viewer may see, or null = unrestricted (full org).
     const scope = useMemo(() => {
         if (!scopingConfigured || isAdmin) return null;
+        // A business partner is not a node in the hierarchy, so nothing about
+        // the tree should narrow what they see. Which rows they may see was
+        // already decided upstream, by the interface's own filter on the
+        // permission tag. Re-deciding it here is a second gate that can only
+        // disagree with the first — and did: the filter admitted all 63 rows
+        // while the extension matched the viewer's display name against the
+        // tag and found nothing, so an authorised BP saw an empty screen.
+        // Draw what Airtable handed us.
+        if (isBP) return null;
         if (!viewerEmail) return new Set(); // public share / unidentifiable
         // 1) Collaborator field ("Visible to leaders") takes precedence.
         if (cfg.visibleLeadersField) {
@@ -1251,11 +1260,11 @@ function WorkdayChart({table, fields, viewerName = '', isBP = false}) {
             ['the join key', 'employeeIdField'],
             ['the name on each card', 'primaryNameSource'],
         ];
-        if (isBP) need.push(['who may see each row', 'visibleLeadersField']);
+        // Not needed for a BP any more: the interface filter decides their rows.
         return need
             .filter(([, k]) => fields[k] && !cfg[k === 'primaryNameSource' ? 'nameField' : k])
             .map(([what, k]) => ({what, name: fields[k]}));
-    }, [cfg, fields, isBP]);
+    }, [cfg, fields]);
 
     // The id field is how the tree is meant to be built. When it is missing but
     // the manager NAME field is present, the chart still draws lines — by name
@@ -1759,11 +1768,15 @@ function OrgChartShell({table}) {
     const available = useMemo(() => {
         if (isAdmin) return ['current', 'future'];
         if (!anchored) return ['current', 'future'];
+        // "Do you have direct reports" is the right question for a manager and
+        // a meaningless one for a BP: they manage nobody and are authorised to
+        // read both states. Asking it of them hid both tabs.
+        if (isBP) return ['current', 'future'];
         const a = [];
         if (current.directs > 0) a.push('current');
         if (future.directs > 0) a.push('future');
         return a;
-    }, [isAdmin, anchored, current.directs, future.directs]);
+    }, [isAdmin, isBP, anchored, current.directs, future.directs]);
 
     const view = picked && available.includes(picked) ? picked : available[0];
 
@@ -1784,31 +1797,12 @@ function OrgChartShell({table}) {
     const bpAccess = useMemo(() => {
         if (!isBP) return null;
         const cfgNow = resolveFields(table, charts.current);
-        const {nodeMap} = buildOrg(records || [], cfgNow);
-        // A lookup of a collaborator field flattens to NAMES — no address
-        // survives it. So a BP is matched on their Airtable display name
-        // alone, and a name that differs by a word matches nothing while
-        // looking perfectly correct in the base. Print both sides.
-        const listed = new Set();
-        Object.values(nodeMap).forEach(n =>
-            (n.visibleLeaders || []).forEach(v => listed.add(v)));
-        return {
-            name: charts.current.visibleLeadersField,
-            resolved: !!cfgNow.visibleLeadersField,
-            rowsTaggingAnyone: Object.values(nodeMap)
-                .filter(n => (n.visibleLeaders || []).length).length,
-            listed: [...listed].sort(),
-        };
-    }, [records, table, isBP, charts]);
+        return {name: charts.current.visibleLeadersField, resolved: !!cfgNow.visibleLeadersField};
+    }, [table, isBP, charts]);
 
     const diagnostic = isBP
         ? `${BUILD} · audience BP · rows ${(records || []).length}` +
-            ` · access field ${bpAccess.resolved ? 'resolved' : 'NOT RESOLVED'}` +
-            ` · rows tagging anyone ${bpAccess.rowsTaggingAnyone}` +
-            ` · rows tagging you ${current.directs} now, ${future.directs} future` +
-            ` · you are "${viewerName || '(no name)'}" <${viewerEmail || 'no email'}>` +
-            ` · field lists ${bpAccess.listed.length
-                ? bpAccess.listed.map(v => `"${v}"`).join(', ') : '(nobody)'}`
+            ' · every row delivered is drawn; the interface filter decides which'
         : `${BUILD} · audience manager · rows ${(records || []).length}` +
             ` · email field ${current.resolved ? 'resolved' : 'NOT RESOLVED'}` +
             ` · your row ${current.found || future.found ? 'found' : 'not found'}` +
@@ -1848,15 +1842,9 @@ function OrgChartShell({table}) {
             <Shell>
                 <div className="empty-state">
                     {isBP
-                        ? <>No organisation is shared with you. Your name is not
-                            listed in <code>{bpAccess.name}</code> on any position
-                            {bpAccess.rowsTaggingAnyone === 0
-                                ? <>, and that field is empty for everyone — so this
-                                    is a set-up issue, not something about your
-                                    access. Please contact the project team.</>
-                                : <>, although {bpAccess.rowsTaggingAnyone} positions
-                                    are shared with someone. Ask the project team to
-                                    add you.</>}</>
+                        ? <>No positions reached this chart. The interface filter
+                            on <code>{bpAccess.name}</code> is returning no rows for
+                            your account — ask the project team to check it.</>
                         /* PLACEHOLDER — awaiting agreed wording from HR. */
                         : <>There is no org chart to show for your account.</>}
                     <div className="empty-diag">{diagnostic}</div>
